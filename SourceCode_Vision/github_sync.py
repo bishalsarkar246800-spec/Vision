@@ -5,7 +5,10 @@ Vision GitHub Sync Client — Live Repository, Branch & Commit Integration
 Connects Vision directly to the user's real GitHub account over HTTPS using
 GitHub REST API v3 (zero third-party HTTP dependencies; uses bundled certifi).
 Supports:
-  - Token login + automatic GitHub CLI (`gh auth token`) detection
+  - Token login (Classic PAT & Fine-Grained PAT) + scope/rate-limit inspection
+  - RFC 8628 GitHub OAuth Device Flow (browser 8-char code sign-in)
+  - Automatic GitHub CLI (`gh auth token`) detection
+  - Encrypted macOS Keychain storage (with 0600 JSON fallback)
   - Listing & switching between user repositories
   - Creating brand-new GitHub repositories directly from Vision
   - Creating/switching/deleting real branches on GitHub
@@ -16,9 +19,12 @@ Supports:
 import base64
 import json
 import os
+import re
+import shlex
 import shutil
 import ssl
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,7 +37,32 @@ except ImportError:
 
 
 GITHUB_API_BASE = "https://api.github.com"
+GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code"
+GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
+DEFAULT_OAUTH_CLIENT_ID = os.environ.get("VISION_GITHUB_CLIENT_ID", "").strip()
+KEYCHAIN_SERVICE = "VisionGitHubSync"
+KEYCHAIN_ACCOUNT = "vision-default-user"
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".vision_github_config.json")
+_TOKEN_REDACT_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|Bearer\s+\S+)")
+
+
+def redact_secrets(text: str) -> str:
+    """Masks GitHub token prefixes or Bearer headers before surfacing logs or errors."""
+    if not text:
+        return ""
+    return _TOKEN_REDACT_RE.sub(lambda m: m.group(0)[:6] + "***REDACTED***", str(text))
+
+
+def sanitize_repo_path(path: str) -> str:
+    """Normalizes and validates a repository-relative path against traversal attacks."""
+    raw = (path or "").strip()
+    if not raw or "\x00" in raw or "\r" in raw or "\n" in raw:
+        raise GitHubSyncError("Invalid repository file path.")
+    clean = raw.lstrip("/").replace("\\", "/")
+    parts = [p for p in clean.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise GitHubSyncError("Invalid repository file path: directory traversal ('..') is not allowed.")
+    return "/".join(parts)
 
 
 def _get_ssl_context() -> ssl.SSLContext:
@@ -52,8 +83,13 @@ class GitHubSyncError(Exception):
 class GitHubSyncClient:
     """Stateful GitHub REST API v3 client for Vision Desktop."""
 
-    def __init__(self, config_path: str = CONFIG_PATH) -> None:
+    def __init__(self, config_path: str = CONFIG_PATH, use_keychain: Optional[bool] = None) -> None:
         self.config_path: str = config_path
+        self.use_keychain: bool = (
+            (sys.platform == "darwin" and config_path == CONFIG_PATH)
+            if use_keychain is None
+            else bool(use_keychain)
+        )
         self.token: Optional[str] = None
         self.user: Optional[Dict[str, Any]] = None
         self.active_owner: Optional[str] = None
@@ -61,6 +97,14 @@ class GitHubSyncClient:
         self.active_repo_meta: Optional[Dict[str, Any]] = None
         self.active_file_path: Optional[str] = None
         self.active_file_sha: Optional[str] = None
+        self.auth_source: str = "none"
+        self.token_type: str = "unknown"
+        self.token_scopes: List[str] = []
+        self.rate_limit_remaining: Optional[int] = None
+        self.rate_limit_limit: Optional[int] = None
+        self.oauth_client_id: str = DEFAULT_OAUTH_CLIENT_ID
+        self.storage_backend: str = "config_file"
+        self._last_response_headers: Dict[str, str] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -72,16 +116,119 @@ class GitHubSyncClient:
             return f"{self.active_owner}/{self.active_repo}"
         return None
 
+    @staticmethod
+    def classify_token(token: str) -> str:
+        """Identifies GitHub token format from standard prefixes without rejecting custom test strings."""
+        tok = (token or "").strip()
+        if tok.startswith("ghp_"):
+            return "classic"
+        if tok.startswith("github_pat_"):
+            return "fine-grained"
+        if tok.startswith("gho_"):
+            return "oauth"
+        if tok.startswith("ghu_") or tok.startswith("ghs_"):
+            return "github-app"
+        return "custom"
+
     # -------------------------------------------------------------------------
-    # Config & Token Persistence
+    # OS Keychain Helpers (macOS) + Config & Token Persistence
     # -------------------------------------------------------------------------
 
+    def _keychain_available(self) -> bool:
+        return bool(self.use_keychain and sys.platform == "darwin" and os.path.exists("/usr/bin/security"))
+
+    def _keychain_save(self, token: str) -> bool:
+        if not self._keychain_available() or not token:
+            return False
+        if any(ch in token for ch in ("\r", "\n", "\x00")):
+            return False
+        try:
+            # Pass credential over stdin (`security -i`) so the secret never appears in `ps` process argv
+            script_line = (
+                f"add-generic-password -U "
+                f"-a {shlex.quote(KEYCHAIN_ACCOUNT)} "
+                f"-s {shlex.quote(KEYCHAIN_SERVICE)} "
+                f"-w {shlex.quote(token)}\n"
+            )
+            proc = subprocess.run(
+                ["/usr/bin/security", "-i"],
+                input=script_line,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    def _keychain_load(self) -> Optional[str]:
+        if not self._keychain_available():
+            return None
+        try:
+            proc = subprocess.run(
+                [
+                    "/usr/bin/security",
+                    "find-generic-password",
+                    "-a",
+                    KEYCHAIN_ACCOUNT,
+                    "-s",
+                    KEYCHAIN_SERVICE,
+                    "-w",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            tok = (proc.stdout or "").strip()
+            return tok if proc.returncode == 0 and tok else None
+        except Exception:
+            return None
+
+    def _keychain_delete(self) -> None:
+        if not self._keychain_available():
+            return
+        try:
+            subprocess.run(
+                [
+                    "/usr/bin/security",
+                    "delete-generic-password",
+                    "-a",
+                    KEYCHAIN_ACCOUNT,
+                    "-s",
+                    KEYCHAIN_SERVICE,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except Exception:
+            pass
+
+    def get_oauth_client_id(self) -> str:
+        return (self.oauth_client_id or DEFAULT_OAUTH_CLIENT_ID).strip()
+
+    def set_oauth_client_id(self, client_id: str) -> str:
+        clean = (client_id or "").strip()
+        self.oauth_client_id = clean
+        self.save_config()
+        return clean
+
     def save_config(self) -> None:
-        """Persists token and active repo selection locally with 0600 permissions."""
-        data = {
-            "token": self.token,
+        """Persists token in OS Keychain when available (0600 file fallback) and saves non-secret repo settings."""
+        stored_in_keychain = False
+        if self.token and self._keychain_save(self.token):
+            stored_in_keychain = True
+            self.storage_backend = "macos_keychain"
+        else:
+            self.storage_backend = "config_file"
+
+        data: Dict[str, Any] = {
+            "token": None if stored_in_keychain else self.token,
+            "token_in_keychain": stored_in_keychain,
             "active_owner": self.active_owner,
             "active_repo": self.active_repo,
+            "auth_source": self.auth_source,
+            "oauth_client_id": self.oauth_client_id or "",
         }
         try:
             with open(self.config_path, "w", encoding="utf-8") as f:
@@ -91,17 +238,30 @@ class GitHubSyncClient:
             pass
 
     def load_saved_config(self) -> Dict[str, Any]:
-        """Reads saved GitHub config from home directory if present."""
-        if not os.path.exists(self.config_path):
-            return {}
-        try:
-            with open(self.config_path, "r", encoding="utf-8") as f:
-                return json.load(f) or {}
-        except Exception:
-            return {}
+        """Reads saved GitHub config and resolves token from OS Keychain if stored securely."""
+        cfg: Dict[str, Any] = {}
+        if os.path.exists(self.config_path):
+            try:
+                with open(self.config_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f) or {}
+            except Exception:
+                cfg = {}
+
+        if cfg.get("oauth_client_id"):
+            self.oauth_client_id = str(cfg["oauth_client_id"]).strip()
+
+        if cfg.get("token_in_keychain") and not cfg.get("token"):
+            kc_tok = self._keychain_load()
+            if kc_tok:
+                cfg["token"] = kc_tok
+                self.storage_backend = "macos_keychain"
+        elif cfg.get("token"):
+            self.storage_backend = "config_file"
+        return cfg
 
     def clear_config(self) -> None:
-        """Clears persisted credentials and resets connection state."""
+        """Clears persisted credentials and resets connection state (preserves saved OAuth client ID if set)."""
+        preserved_client_id = (self.oauth_client_id or "").strip()
         self.token = None
         self.user = None
         self.active_owner = None
@@ -109,7 +269,21 @@ class GitHubSyncClient:
         self.active_repo_meta = None
         self.active_file_path = None
         self.active_file_sha = None
-        if os.path.exists(self.config_path):
+        self.auth_source = "none"
+        self.token_type = "unknown"
+        self.token_scopes = []
+        self.rate_limit_remaining = None
+        self.rate_limit_limit = None
+        self._keychain_delete()
+
+        if preserved_client_id and preserved_client_id != DEFAULT_OAUTH_CLIENT_ID:
+            try:
+                with open(self.config_path, "w", encoding="utf-8") as f:
+                    json.dump({"oauth_client_id": preserved_client_id}, f, indent=2)
+                os.chmod(self.config_path, 0o600)
+            except Exception:
+                pass
+        elif os.path.exists(self.config_path):
             try:
                 os.remove(self.config_path)
             except Exception:
@@ -155,8 +329,16 @@ class GitHubSyncClient:
         tok = token_override or self.token
         if not tok:
             raise GitHubSyncError("Not authenticated with GitHub.")
+        if any(ch in tok for ch in ("\r", "\n", "\x00")):
+            raise GitHubSyncError("Invalid token: control characters are not allowed.")
 
-        url = endpoint if endpoint.startswith("https://") else f"{GITHUB_API_BASE}{endpoint}"
+        if endpoint.startswith("https://"):
+            if not endpoint.startswith(GITHUB_API_BASE + "/"):
+                raise GitHubSyncError("Blocked request to untrusted API origin.")
+            url = endpoint
+        else:
+            rel = endpoint if endpoint.startswith("/") else f"/{endpoint}"
+            url = f"{GITHUB_API_BASE}{rel}"
         headers = {
             "Authorization": f"Bearer {tok}",
             "Accept": "application/vnd.github+json",
@@ -171,6 +353,18 @@ class GitHubSyncClient:
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
         try:
             with urllib.request.urlopen(req, timeout=12, context=_get_ssl_context()) as resp:
+                hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                self._last_response_headers = hdrs
+                if "x-ratelimit-remaining" in hdrs:
+                    try:
+                        self.rate_limit_remaining = int(hdrs["x-ratelimit-remaining"])
+                    except ValueError:
+                        pass
+                if "x-ratelimit-limit" in hdrs:
+                    try:
+                        self.rate_limit_limit = int(hdrs["x-ratelimit-limit"])
+                    except ValueError:
+                        pass
                 raw = resp.read().decode("utf-8")
                 if not raw:
                     return {}
@@ -187,22 +381,76 @@ class GitHubSyncClient:
                         msg = f"{msg}: {first['message']}"
             except Exception:
                 msg = err_body or exc.reason
-            raise GitHubSyncError(f"GitHub API ({exc.code}): {msg}") from exc
+            if exc.code == 401:
+                msg = f"{msg} — Token may be invalid or expired. Generate a fresh token with 'repo' scope."
+            raise GitHubSyncError(f"GitHub API ({exc.code}): {redact_secrets(msg)}") from exc
         except Exception as exc:
-            raise GitHubSyncError(f"Network error: {exc}") from exc
+            raise GitHubSyncError(f"Network error: {redact_secrets(str(exc))}") from exc
+
+    def _post_oauth_form(self, url: str, params: Dict[str, str]) -> Dict[str, Any]:
+        """Executes form-encoded POST against GitHub OAuth endpoints (RFC 8628 Device Flow)."""
+        encoded = urllib.parse.urlencode(params).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=encoded,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Vision-Desktop-App",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=12, context=_get_ssl_context()) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8")
+                parsed = json.loads(err_body)
+                msg = parsed.get("error_description") or parsed.get("error") or err_body
+            except Exception:
+                msg = err_body or str(exc.reason)
+            raise GitHubSyncError(f"GitHub OAuth ({exc.code}): {redact_secrets(msg)}") from exc
+        except Exception as exc:
+            raise GitHubSyncError(f"Network error during OAuth: {redact_secrets(str(exc))}") from exc
 
     # -------------------------------------------------------------------------
-    # Authentication
+    # Authentication & Diagnostics
     # -------------------------------------------------------------------------
 
-    def login_with_token(self, token: str, persist: bool = True) -> Dict[str, Any]:
-        """Validates a GitHub token via GET /user and caches profile."""
+    def login_with_token(
+        self,
+        token: str,
+        persist: bool = True,
+        auth_source: str = "pat",
+    ) -> Dict[str, Any]:
+        """Validates a GitHub token via GET /user, checks scopes/quota, and caches profile."""
         clean_tok = (token or "").strip()
         if not clean_tok:
             raise GitHubSyncError("Token cannot be empty.")
+        if any(ch in clean_tok for ch in ("\r", "\n", "\x00")):
+            raise GitHubSyncError("Invalid token format: control characters are not allowed.")
 
+        self._last_response_headers = {}
         user_data = self._request("GET", "/user", token_override=clean_tok)
+        hdrs = dict(self._last_response_headers)
+
+        scopes: List[str] = []
+        if "x-oauth-scopes" in hdrs:
+            raw_scopes = hdrs.get("x-oauth-scopes") or ""
+            scopes = [s.strip() for s in raw_scopes.split(",") if s.strip()]
+            if "repo" not in scopes and "public_repo" not in scopes:
+                raise GitHubSyncError(
+                    f"Token is missing required 'repo' permission (granted scopes: {', '.join(scopes) or 'none'}). "
+                    "Please create a token with 'repo' checked so Vision can manage repos and push commits."
+                )
+
         self.token = clean_tok
+        self.auth_source = auth_source or "pat"
+        self.token_type = self.classify_token(clean_tok)
+        self.token_scopes = scopes
         self.user = {
             "login": user_data.get("login"),
             "name": user_data.get("name") or user_data.get("login"),
@@ -212,6 +460,83 @@ class GitHubSyncClient:
         if persist:
             self.save_config()
         return self.user
+
+    def start_device_flow(
+        self,
+        client_id: Optional[str] = None,
+        scope: str = "repo read:user",
+    ) -> Dict[str, Any]:
+        """Initiates GitHub OAuth 2.0 Device Authorization Grant (RFC 8628)."""
+        cid = (client_id or self.get_oauth_client_id()).strip()
+        if not cid:
+            raise GitHubSyncError(
+                "No OAuth App Client ID is configured. Enter a GitHub OAuth Client ID or use Quick Token Setup."
+            )
+        resp = self._post_oauth_form(
+            GITHUB_DEVICE_CODE_URL,
+            {"client_id": cid, "scope": scope},
+        )
+        if resp.get("error"):
+            raise GitHubSyncError(resp.get("error_description") or resp["error"])
+        if not resp.get("device_code") or not resp.get("user_code"):
+            raise GitHubSyncError("Unexpected OAuth device-code response from GitHub.")
+        raw_uri = (resp.get("verification_uri") or "https://github.com/login/device").strip()
+        parsed_uri = urllib.parse.urlparse(raw_uri)
+        if parsed_uri.scheme != "https" or parsed_uri.netloc.lower() not in ("github.com", "www.github.com"):
+            raw_uri = "https://github.com/login/device"
+        return {
+            "device_code": resp["device_code"],
+            "user_code": resp["user_code"],
+            "verification_uri": raw_uri,
+            "expires_in": int(resp.get("expires_in") or 900),
+            "interval": int(resp.get("interval") or 5),
+        }
+
+    def poll_device_flow(self, device_code: str, client_id: Optional[str] = None) -> Dict[str, Any]:
+        """Polls GitHub OAuth access_token endpoint once for device-code completion."""
+        cid = (client_id or self.get_oauth_client_id()).strip()
+        if not cid:
+            raise GitHubSyncError("No OAuth App Client ID configured.")
+        if not (device_code or "").strip():
+            raise GitHubSyncError("Missing device_code for OAuth polling.")
+
+        resp = self._post_oauth_form(
+            GITHUB_OAUTH_TOKEN_URL,
+            {
+                "client_id": cid,
+                "device_code": device_code.strip(),
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            },
+        )
+        access_token = (resp.get("access_token") or "").strip()
+        if access_token:
+            user = self.login_with_token(access_token, persist=True, auth_source="oauth_device")
+            return {"status": "authorized", "user": user}
+
+        err = resp.get("error") or ""
+        if err == "authorization_pending":
+            return {"status": "pending", "slow_down": False}
+        if err == "slow_down":
+            return {"status": "pending", "slow_down": True}
+        if err == "expired_token":
+            raise GitHubSyncError("Device verification code expired. Start Browser Sign-In again.")
+        if err == "access_denied":
+            raise GitHubSyncError("Authorization was cancelled in the browser.")
+        raise GitHubSyncError(resp.get("error_description") or err or "OAuth polling failed.")
+
+    def get_auth_diagnostics(self) -> Dict[str, Any]:
+        """Returns non-secret authentication, scope, storage, and quota diagnostics for the UI."""
+        cid = self.get_oauth_client_id()
+        return {
+            "authSource": self.auth_source,
+            "tokenType": self.token_type,
+            "scopes": list(self.token_scopes),
+            "rateLimitRemaining": self.rate_limit_remaining,
+            "rateLimitLimit": self.rate_limit_limit,
+            "storageBackend": self.storage_backend,
+            "oauthClientId": cid,
+            "oauthConfigured": bool(cid),
+        }
 
     # -------------------------------------------------------------------------
     # Repositories
@@ -391,21 +716,22 @@ class GitHubSyncClient:
 
     def get_file_content(self, owner: str, repo: str, path: str, branch: str) -> Dict[str, Any]:
         """Reads UTF-8 file contents and blob SHA from a GitHub branch."""
+        safe_path = sanitize_repo_path(path)
         o = urllib.parse.quote(owner)
         r = urllib.parse.quote(repo)
-        p = urllib.parse.quote(path, safe="/")
+        p = urllib.parse.quote(safe_path, safe="/")
         b = urllib.parse.quote(branch)
         data = self._request("GET", f"/repos/{o}/{r}/contents/{p}?ref={b}")
         raw_b64 = data.get("content", "")
         try:
             text = base64.b64decode(raw_b64).decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise GitHubSyncError(f"Binary file '{path}' cannot be loaded into text editor.") from exc
+            raise GitHubSyncError(f"Binary file '{safe_path}' cannot be loaded into text editor.") from exc
 
-        self.active_file_path = path
+        self.active_file_path = safe_path
         self.active_file_sha = data.get("sha")
         return {
-            "path": data.get("path", path),
+            "path": data.get("path", safe_path),
             "sha": data.get("sha"),
             "size": data.get("size", len(text)),
             "content": text,
@@ -423,9 +749,10 @@ class GitHubSyncClient:
         sha: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Creates or updates a file on GitHub, creating a real commit on `branch`."""
-        clean_path = (path or "").strip().lstrip("/")
-        if not clean_path:
-            raise GitHubSyncError("Select or enter a file path before pushing to GitHub.")
+        try:
+            clean_path = sanitize_repo_path(path)
+        except GitHubSyncError:
+            raise GitHubSyncError("Select or enter a valid file path before pushing to GitHub.")
 
         o = urllib.parse.quote(owner)
         r = urllib.parse.quote(repo)

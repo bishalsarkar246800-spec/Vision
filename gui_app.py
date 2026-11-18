@@ -17,6 +17,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
@@ -27,8 +28,39 @@ try:
 except ImportError:
     certifi = None
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
+
+
+def _is_trusted_update_url(url: str) -> bool:
+    """Allows HTTPS downloads strictly from official GitHub release domains (or local test server when configured)."""
+    if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
+        return False
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and (
+        host == "github.com"
+        or host.endswith(".github.com")
+        or host.endswith(".githubusercontent.com")
+    ):
+        return True
+    if os.environ.get("VISION_UPDATE_API_URL") and parsed.scheme == "http" and host in ("127.0.0.1", "localhost"):
+        return True
+    return False
+
+
+def _validate_zip_safe(archive_path: str) -> None:
+    """Prevents Zip-Slip path traversal inside update archives before extraction."""
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name or name.startswith("/") or name.startswith("\\"):
+                raise RuntimeError(f"Unsafe absolute path in update archive: {name}")
+            if len(name) >= 2 and name[1] == ":" and name[0].isalpha():
+                raise RuntimeError(f"Unsafe drive path in update archive: {name}")
+            norm_parts = name.replace("\\", "/").split("/")
+            if ".." in norm_parts:
+                raise RuntimeError(f"Path traversal ('..') blocked in update archive: {name}")
 
 
 def _get_ssl_context() -> ssl.SSLContext:
@@ -257,6 +289,7 @@ class VisionBridge:
                 "remoteCommits": self._gh_remote_commits,
                 "autoPush": self.auto_push_github,
                 "ghCliAvailable": self._gh_cli_available,
+                "diagnostics": self.gh.get_auth_diagnostics(),
             },
             "telemetry": {
                 "totalSnapshots": tele.total_commit_payloads,
@@ -624,12 +657,13 @@ class VisionBridge:
         )
 
     def gh_init(self):
-        """Restores saved GitHub session if present without slowing startup."""
+        """Restores saved GitHub session (Keychain or 0600 config) without slowing startup."""
         cfg = self.gh.load_saved_config()
         saved_tok = cfg.get("token")
         if saved_tok:
+            source = "keychain" if cfg.get("token_in_keychain") else (cfg.get("auth_source") or "config_file")
             try:
-                self.gh.login_with_token(saved_tok, persist=False)
+                self.gh.login_with_token(saved_tok, persist=False, auth_source=source)
                 self._gh_repos = self.gh.list_repos()
                 owner = cfg.get("active_owner")
                 repo = cfg.get("active_repo")
@@ -640,25 +674,111 @@ class VisionBridge:
                 self.gh.clear_config()
         return {"ok": True, "message": "Sandbox mode active.", "state": self.get_state()}
 
+    def gh_recheck_cli(self):
+        """Re-scans local PATH/Homebrew for an authenticated GitHub CLI (`gh`) binary."""
+        tok = GitHubSyncClient.detect_gh_cli_token()
+        self._gh_cli_available = bool(tok)
+        if tok:
+            return {
+                "ok": True,
+                "message": "GitHub CLI (`gh`) detected! Click '1-Click Connect via GitHub CLI' to sign in.",
+                "state": self.get_state(),
+            }
+        return {
+            "ok": False,
+            "message": "GitHub CLI (`gh`) not detected on this machine. Use Quick Token or Browser OAuth below.",
+            "state": self.get_state(),
+        }
+
     def gh_login_cli(self):
         """Logs in automatically using existing `gh auth token` credentials."""
         tok = GitHubSyncClient.detect_gh_cli_token()
+        self._gh_cli_available = bool(tok)
         if not tok:
             return {
                 "ok": False,
-                "message": "No GitHub CLI login found. Paste a Personal Access Token instead.",
+                "message": "No GitHub CLI login found. Paste a Personal Access Token or use Browser OAuth instead.",
                 "state": self.get_state(),
             }
-        return self.gh_login_token(tok)
+        return self.gh_login_token(tok, auth_source="gh_cli")
 
-    def gh_login_token(self, token: str):
-        """Authenticates with a GitHub Personal Access Token and loads repos."""
+    def gh_login_token(self, token: str, auth_source: str = "pat"):
+        """Authenticates with a GitHub Personal Access Token, verifies permissions, and loads repos."""
         try:
-            user = self.gh.login_with_token(token, persist=True)
+            user = self.gh.login_with_token(token, persist=True, auth_source=auth_source)
             self._gh_repos = self.gh.list_repos()
+            storage_label = "macOS Keychain" if self.gh.storage_backend == "macos_keychain" else "local 0600 vault"
             return {
                 "ok": True,
-                "message": f"Connected to GitHub as @{user['login']} ({len(self._gh_repos)} repos loaded)!",
+                "message": f"Connected to GitHub as @{user['login']} ({len(self._gh_repos)} repos loaded; saved in {storage_label})!",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_set_oauth_client_id(self, client_id: str):
+        """Saves a custom GitHub OAuth App Client ID for RFC 8628 Browser Device Flow."""
+        saved = self.gh.set_oauth_client_id(client_id)
+        return {
+            "ok": True,
+            "message": f"Saved GitHub OAuth Client ID ({saved})." if saved else "Cleared custom OAuth Client ID.",
+            "state": self.get_state(),
+        }
+
+    def gh_start_device_flow(self, client_id: str = ""):
+        """Starts RFC 8628 GitHub Device Flow and returns the 8-char user code & verification URI."""
+        try:
+            clean_cid = (client_id or "").strip()
+            if clean_cid and clean_cid != self.gh.get_oauth_client_id():
+                self.gh.set_oauth_client_id(clean_cid)
+            flow = self.gh.start_device_flow(client_id=clean_cid or None)
+            return {
+                "ok": True,
+                "flow": flow,
+                "message": f"Enter code {flow['user_code']} at {flow['verification_uri']} to authorize Vision.",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_poll_device_flow(self, device_code: str, client_id: str = ""):
+        """Performs a single non-blocking poll tick for GitHub OAuth Device Flow completion."""
+        try:
+            res = self.gh.poll_device_flow(device_code=device_code, client_id=(client_id or "").strip() or None)
+            if res.get("status") == "authorized":
+                self._gh_repos = self.gh.list_repos()
+                login = (res.get("user") or {}).get("login") or "GitHub User"
+                storage_label = "macOS Keychain" if self.gh.storage_backend == "macos_keychain" else "local 0600 vault"
+                return {
+                    "ok": True,
+                    "status": "authorized",
+                    "message": f"Authorized via browser as @{login} ({len(self._gh_repos)} repos loaded; saved in {storage_label})!",
+                    "state": self.get_state(),
+                }
+            return {
+                "ok": True,
+                "status": "pending",
+                "slowDown": bool(res.get("slow_down")),
+                "message": "Waiting for GitHub browser approval...",
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "status": "error", "message": str(exc), "state": self.get_state()}
+
+    def gh_verify_connection(self):
+        """Re-verifies active GitHub credentials, scopes, and API rate-limit quota."""
+        if not self.gh.token:
+            return {"ok": False, "message": "Not connected to GitHub.", "state": self.get_state()}
+        try:
+            user = self.gh.login_with_token(self.gh.token, persist=False, auth_source=self.gh.auth_source or "pat")
+            self._gh_repos = self.gh.list_repos()
+            diag = self.gh.get_auth_diagnostics()
+            scopes_txt = ", ".join(diag["scopes"]) if diag["scopes"] else diag["tokenType"]
+            rem = diag.get("rateLimitRemaining")
+            lim = diag.get("rateLimitLimit")
+            quota_txt = f"{rem}/{lim} API calls left" if rem is not None and lim is not None else "API healthy"
+            return {
+                "ok": True,
+                "message": f"Verified @{user['login']} ({scopes_txt}) • {quota_txt}",
                 "state": self.get_state(),
             }
         except GitHubSyncError as exc:
@@ -1050,11 +1170,8 @@ class VisionBridge:
         """
         Downloads and stages the update archive in the background (VS Code / Antigravity style).
         """
-        local_test_allowed = bool(os.environ.get("VISION_UPDATE_API_URL")) and (
-            download_url.startswith("http://127.0.0.1:") or download_url.startswith("http://localhost:")
-        )
-        if not download_url or not (download_url.startswith("https://") or local_test_allowed):
-            return {"ok": False, "message": "Invalid update download URL."}
+        if not _is_trusted_update_url(download_url):
+            return {"ok": False, "message": "Untrusted or invalid update download URL blocked."}
 
         bundle_path = self._get_current_bundle_path()
         if not bundle_path:
@@ -1085,6 +1202,8 @@ class VisionBridge:
 
                 req = urllib.request.Request(download_url, headers={"User-Agent": "Vision-Desktop-App"})
                 with urllib.request.urlopen(req, timeout=30, context=_get_ssl_context()) as resp:
+                    if not _is_trusted_update_url(resp.geturl()):
+                        raise RuntimeError("Update redirect pointed to untrusted host.")
                     total_size = int(resp.headers.get("Content-Length") or 0)
                     downloaded = 0
                     with open(archive_path, "wb") as out_f:
@@ -1104,8 +1223,9 @@ class VisionBridge:
                 self._set_update_state(
                     status="extracting",
                     percent=100,
-                    message=f"Extracting Vision v{version}..."
+                    message=f"Verifying & extracting Vision v{version}..."
                 )
+                _validate_zip_safe(archive_path)
 
                 if sys.platform == 'darwin':
                     # ditto preserves macOS symlinks, permissions & bundle layout cleanly
@@ -1228,9 +1348,13 @@ class VisionBridge:
         return {"ok": True, "message": "Applying update and restarting Vision..."}
 
     def open_external_url(self, url: str):
-        """Opens URL in user's default browser."""
-        if url and (url.startswith("http://") or url.startswith("https://")):
-            webbrowser.open(url)
+        """Opens HTTP/HTTPS URLs safely in user's default browser."""
+        clean = (url or "").strip()
+        if not clean or any(ch in clean for ch in ("\r", "\n", "\x00", " ")):
+            return {"ok": False}
+        parsed = urllib.parse.urlparse(clean)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            webbrowser.open(clean)
             return {"ok": True}
         return {"ok": False}
 

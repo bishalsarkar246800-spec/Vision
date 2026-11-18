@@ -577,6 +577,255 @@ class TestMergeAndConflictResolution(unittest.TestCase):
         self.assertIsNone(engine._pending_merge)
 
 
+class TestCommercialGitHubAuth(unittest.TestCase):
+    """Commercial GitHub auth, Keychain vault, OAuth Device Flow, and Bridge diagnostics tests."""
+
+    def test_token_classification_and_missing_repo_scope_rejection(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from github_sync import GitHubSyncClient, GitHubSyncError
+
+        self.assertEqual(GitHubSyncClient.classify_token("ghp_abc"), "classic")
+        self.assertEqual(GitHubSyncClient.classify_token("github_pat_xyz"), "fine-grained")
+        self.assertEqual(GitHubSyncClient.classify_token("gho_123"), "oauth")
+        self.assertEqual(GitHubSyncClient.classify_token("ghu_999"), "github-app")
+        self.assertEqual(GitHubSyncClient.classify_token("custom_tok"), "custom")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = GitHubSyncClient(config_path=os.path.join(tmpdir, "cfg.json"), use_keychain=False)
+
+            def fake_request_no_repo(method, endpoint, body=None, token_override=None):
+                client._last_response_headers = {
+                    "x-oauth-scopes": "read:user, gist",
+                    "x-ratelimit-remaining": "4990",
+                    "x-ratelimit-limit": "5000",
+                }
+                return {"login": "alice", "name": "Alice"}
+
+            with patch.object(client, "_request", side_effect=fake_request_no_repo):
+                with self.assertRaises(GitHubSyncError) as ctx:
+                    client.login_with_token("ghp_noscope123")
+                self.assertIn("missing required 'repo'", str(ctx.exception))
+                self.assertFalse(client.is_connected)
+
+            def fake_request_with_repo(method, endpoint, body=None, token_override=None):
+                client._last_response_headers = {
+                    "x-oauth-scopes": "repo, read:user",
+                    "x-ratelimit-remaining": "4987",
+                    "x-ratelimit-limit": "5000",
+                }
+                client.rate_limit_remaining = 4987
+                client.rate_limit_limit = 5000
+                return {"login": "alice", "name": "Alice", "avatar_url": "https://a", "html_url": "https://u"}
+
+            with patch.object(client, "_request", side_effect=fake_request_with_repo):
+                user = client.login_with_token("ghp_valid123", auth_source="pat")
+                self.assertEqual(user["login"], "alice")
+                diag = client.get_auth_diagnostics()
+                self.assertEqual(diag["authSource"], "pat")
+                self.assertEqual(diag["tokenType"], "classic")
+                self.assertEqual(diag["scopes"], ["repo", "read:user"])
+                self.assertEqual(diag["rateLimitRemaining"], 4987)
+                self.assertEqual(diag["storageBackend"], "config_file")
+
+    def test_keychain_storage_and_clear_preserves_oauth_client_id(self):
+        import json
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from github_sync import GitHubSyncClient
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "cfg.json")
+            client = GitHubSyncClient(config_path=cfg_path, use_keychain=True)
+            keychain_store = {}
+
+            def fake_kc_save(tok):
+                keychain_store["tok"] = tok
+                return True
+
+            def fake_kc_load():
+                return keychain_store.get("tok")
+
+            def fake_kc_delete():
+                keychain_store.pop("tok", None)
+
+            with patch.object(client, "_keychain_save", side_effect=fake_kc_save), \
+                 patch.object(client, "_keychain_load", side_effect=fake_kc_load), \
+                 patch.object(client, "_keychain_delete", side_effect=fake_kc_delete), \
+                 patch.object(client, "_request", return_value={"login": "bob", "name": "Bob"}):
+                client.set_oauth_client_id("Ov23liTestClientId")
+                client.login_with_token("github_pat_secret999", persist=True, auth_source="pat")
+
+                # Config file on disk must NOT contain plaintext token when Keychain succeeded
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    on_disk = json.load(f)
+                self.assertIsNone(on_disk["token"])
+                self.assertTrue(on_disk["token_in_keychain"])
+                self.assertEqual(on_disk["oauth_client_id"], "Ov23liTestClientId")
+
+                # Reload from Keychain via load_saved_config
+                reloaded = client.load_saved_config()
+                self.assertEqual(reloaded["token"], "github_pat_secret999")
+
+                # Logout deletes keychain token while preserving OAuth Client ID
+                client.clear_config()
+                self.assertNotIn("tok", keychain_store)
+                reloaded_after = client.load_saved_config()
+                self.assertIsNone(reloaded_after.get("token"))
+                self.assertEqual(reloaded_after.get("oauth_client_id"), "Ov23liTestClientId")
+
+    def test_oauth_device_flow_lifecycle(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from github_sync import GitHubSyncClient, GitHubSyncError
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = GitHubSyncClient(config_path=os.path.join(tmpdir, "cfg.json"), use_keychain=False)
+
+            # Without client ID must fail clearly
+            with self.assertRaises(GitHubSyncError):
+                client.start_device_flow(client_id="")
+
+            def fake_post_form(url, params):
+                if "device/code" in url:
+                    return {
+                        "device_code": "dc_abc",
+                        "user_code": "WDJB-MJHT",
+                        "verification_uri": "https://github.com/login/device",
+                        "expires_in": 900,
+                        "interval": 5,
+                    }
+                call_idx = fake_post_form.calls
+                fake_post_form.calls += 1
+                if call_idx == 0:
+                    return {"error": "authorization_pending"}
+                if call_idx == 1:
+                    return {"error": "slow_down"}
+                if call_idx == 2:
+                    return {"access_token": "gho_oauth_token_123"}
+                return {"error": "expired_token"}
+
+            fake_post_form.calls = 0
+
+            with patch.object(client, "_post_oauth_form", side_effect=fake_post_form), \
+                 patch.object(client, "_request", return_value={"login": "carol", "name": "Carol"}):
+                flow = client.start_device_flow(client_id="Ov23liDemoApp")
+                self.assertEqual(flow["user_code"], "WDJB-MJHT")
+                self.assertEqual(flow["device_code"], "dc_abc")
+
+                p1 = client.poll_device_flow("dc_abc", client_id="Ov23liDemoApp")
+                self.assertEqual(p1["status"], "pending")
+                self.assertFalse(p1["slow_down"])
+
+                p2 = client.poll_device_flow("dc_abc", client_id="Ov23liDemoApp")
+                self.assertEqual(p2["status"], "pending")
+                self.assertTrue(p2["slow_down"])
+
+                p3 = client.poll_device_flow("dc_abc", client_id="Ov23liDemoApp")
+                self.assertEqual(p3["status"], "authorized")
+                self.assertEqual(p3["user"]["login"], "carol")
+                self.assertEqual(client.auth_source, "oauth_device")
+
+                with self.assertRaises(GitHubSyncError):
+                    client.poll_device_flow("dc_abc", client_id="Ov23liDemoApp")
+
+    def test_bridge_onboarding_methods(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from github_sync import GitHubSyncClient
+        from gui_app import VisionBridge
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bridge = VisionBridge()
+            bridge.gh = GitHubSyncClient(config_path=os.path.join(tmpdir, "bridge.json"), use_keychain=False)
+
+            with patch.object(GitHubSyncClient, "detect_gh_cli_token", return_value=None):
+                res = bridge.gh_recheck_cli()
+                self.assertFalse(res["ok"])
+                self.assertFalse(res["state"]["github"]["ghCliAvailable"])
+                res_login = bridge.gh_login_cli()
+                self.assertFalse(res_login["ok"])
+                self.assertIn("Browser OAuth", res_login["message"])
+
+            with patch.object(GitHubSyncClient, "detect_gh_cli_token", return_value="gho_cli_tok"), \
+                 patch.object(bridge.gh, "_request", side_effect=[
+                     {"login": "cliuser", "name": "CLI User"},
+                     [{"id": 1, "name": "demo", "full_name": "cliuser/demo", "owner": {"login": "cliuser"}, "private": False, "default_branch": "main"}],
+                 ]):
+                rec = bridge.gh_recheck_cli()
+                self.assertTrue(rec["ok"])
+                res_cli = bridge.gh_login_cli()
+                self.assertTrue(res_cli["ok"])
+                self.assertEqual(res_cli["state"]["github"]["diagnostics"]["authSource"], "gh_cli")
+
+                ver = None
+                with patch.object(bridge.gh, "_request", side_effect=[
+                    {"login": "cliuser", "name": "CLI User"},
+                    [{"id": 1, "name": "demo", "full_name": "cliuser/demo", "owner": {"login": "cliuser"}, "private": False, "default_branch": "main"}],
+                ]):
+                    ver = bridge.gh_verify_connection()
+                self.assertTrue(ver["ok"])
+                self.assertIn("cliuser", ver["message"])
+
+    def test_security_hardening_and_updater_guards(self):
+        import os
+        import tempfile
+        import zipfile
+        from github_sync import GitHubSyncClient, GitHubSyncError, redact_secrets, sanitize_repo_path
+        from gui_app import APP_VERSION, _is_trusted_update_url, _parse_version_tuple, _validate_zip_safe, VisionBridge
+
+        # 1. Secret redaction & control-character rejection
+        masked = redact_secrets("Error using Bearer ghp_SecretToken123456 on github_pat_98765abc")
+        self.assertNotIn("SecretToken123456", masked)
+        self.assertNotIn("98765abc", masked)
+        self.assertIn("REDACTED", masked)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = GitHubSyncClient(config_path=os.path.join(tmpdir, "cfg.json"), use_keychain=False)
+            with self.assertRaises(GitHubSyncError):
+                client.login_with_token("ghp_bad\r\ninjection")
+            client.token = "ghp_valid123"
+            with self.assertRaises(GitHubSyncError):
+                client._request("GET", "https://evil.example.com/steal")
+
+            # 2. Repo path traversal protection
+            self.assertEqual(sanitize_repo_path("/src/app.py"), "src/app.py")
+            with self.assertRaises(GitHubSyncError):
+                sanitize_repo_path("../../etc/passwd")
+            with self.assertRaises(GitHubSyncError):
+                client.get_file_content("alice", "repo", "../secrets.txt", "main")
+
+            # 3. Ensure get_state never exposes raw token
+            bridge = VisionBridge()
+            bridge.gh = client
+            bridge.gh.user = {"login": "alice"}
+            state_json = repr(bridge.get_state())
+            self.assertNotIn("ghp_valid123", state_json)
+
+            # 4. Updater domain allowlist + Zip-Slip protection + v1.4.1 > v1.4.0 upgrade check
+            self.assertEqual(APP_VERSION, "1.4.1")
+            self.assertGreater(_parse_version_tuple("1.4.1"), _parse_version_tuple("1.4.0"))
+            self.assertTrue(_is_trusted_update_url("https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.4.1/Vision-macOS-v1.4.1.zip"))
+            self.assertTrue(_is_trusted_update_url("https://objects.githubusercontent.com/github-production-release-asset/123.zip"))
+            self.assertFalse(_is_trusted_update_url("https://evil.example.com/payload.zip"))
+            self.assertFalse(_is_trusted_update_url("http://github.com/insecure.zip"))
+
+            bad_zip = os.path.join(tmpdir, "evil.zip")
+            with zipfile.ZipFile(bad_zip, "w") as zf:
+                zf.writestr("../../pwned.sh", "echo hacked")
+            with self.assertRaises(RuntimeError):
+                _validate_zip_safe(bad_zip)
+
+            good_zip = os.path.join(tmpdir, "good.zip")
+            with zipfile.ZipFile(good_zip, "w") as zf:
+                zf.writestr("Vision.app/Contents/Info.plist", "<plist/>")
+            _validate_zip_safe(good_zip)
+
+
 if __name__ == "__main__":
     unittest.main()
 

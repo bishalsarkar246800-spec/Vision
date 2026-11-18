@@ -1340,6 +1340,115 @@
       background: var(--accent-green);
       color: #111827;
     }
+    .gh-auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .gh-auth-tab {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 6px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: 6px;
+      background: var(--bg-card);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.1s;
+    }
+    .gh-auth-tab.active {
+      background: var(--accent-primary);
+      color: #111827;
+      box-shadow: 2px 2px 0 #000;
+    }
+    .gh-step-box {
+      padding: 7px 8px;
+      border: 1.5px dashed var(--border-color);
+      border-radius: 7px;
+      background: var(--bg-card);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .gh-step-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 9.5px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      color: var(--text-main);
+    }
+    .gh-feedback-box {
+      display: none;
+      padding: 7px 8px;
+      border: 1.5px solid #000;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.35;
+      color: #111827;
+    }
+    .gh-feedback-box.show { display: block; }
+    .gh-feedback-box.error { background: var(--accent-red); color: #111827; }
+    .gh-feedback-box.info { background: var(--accent-blue); }
+    .gh-feedback-box.success { background: var(--accent-green); }
+    .gh-device-code-box {
+      padding: 8px;
+      border: 2px solid var(--border-color);
+      border-radius: 8px;
+      background: var(--accent-primary);
+      color: #111827;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .gh-device-code-text {
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      padding: 4px 6px;
+      background: #FFF;
+      border: 1.5px solid #000;
+      border-radius: 5px;
+      user-select: all;
+    }
+    .gh-diag-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 2px;
+    }
+    .gh-diag-pill {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border: 1px solid #000;
+      border-radius: 999px;
+      background: #FFF;
+      color: #111827;
+    }
+    body[data-mode="dark"] .gh-auth-tab {
+      background: #161B22;
+      border-color: #30363D;
+      color: #8B949E;
+    }
+    body[data-mode="dark"] .gh-auth-tab.active {
+      background: var(--accent-primary);
+      color: #111827;
+    }
+    body[data-mode="dark"] .gh-step-box {
+      background: #161B22;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .gh-diag-pill {
+      background: #0D1117;
+      border-color: #30363D;
+      color: #E6EDF3;
+    }
 
     /* ===== MERGE & 3-WAY CONFLICT RESOLVER ===== */
     .branch-merge-btn {
@@ -1567,16 +1676,90 @@
     <div class="gh-sidebar-body">
       <!-- Auth Box (Shown when not logged in) -->
       <div id="ghAuthCard" class="gh-section-card">
-        <div class="gh-section-title">Connect Your GitHub Account</div>
-        <div style="font-size: 10.5px; color: var(--text-muted); line-height: 1.4;">
-          Link your account to create repos, switch repos, push branches, and commit straight to GitHub.
+        <div class="gh-section-title" style="gap: 8px;">
+          <span>Connect Your GitHub</span>
+          <span style="font-size: 9px; padding: 2px 7px; border: 1px solid #000; border-radius: 999px; background: var(--accent-green); color: #111827; white-space: nowrap; flex-shrink: 0;">🔒 Keychain Vault</span>
         </div>
-        <button id="ghCliLoginBtn" class="neo-btn btn-green" onclick="ghLoginCli()">⚡ 1-Click Connect via GitHub CLI</button>
-        <div style="text-align: center; font-size: 9.5px; font-weight: 800; color: var(--text-muted); margin: 2px 0;">— OR PERSONAL ACCESS TOKEN —</div>
-        <input type="password" id="ghTokenInput" class="gh-input" placeholder="Paste token (ghp_... or github_pat_...)" autocomplete="off">
-        <div style="display: flex; gap: 6px;">
-          <button class="neo-btn btn-yellow" style="flex: 1;" onclick="ghLoginToken()">Connect Account</button>
-          <button class="neo-btn btn-blue" style="padding: 6px 8px;" onclick="ghOpenTokenHelp()" title="Generate a GitHub token with repo permission">🔑 Get Token</button>
+        <div style="font-size: 10.5px; color: var(--text-muted); line-height: 1.4;">
+          Connect any GitHub account to create repos, switch branches, resolve merge conflicts, and push real commits.
+        </div>
+
+        <!-- Auto-detected GitHub CLI banner (shown if `gh auth token` is active) -->
+        <div id="ghCliDetectedBox" style="display: none; flex-direction: column; gap: 5px; padding: 7px; border: 1.5px solid #000; border-radius: 7px; background: var(--accent-green); color: #111827;">
+          <div style="font-size: 10px; font-weight: 900;">✓ Local GitHub CLI (gh) detected on this Mac/PC</div>
+          <button id="ghCliLoginBtn" class="neo-btn btn-yellow" onclick="ghLoginCli()">⚡ 1-Click Connect via GitHub CLI</button>
+        </div>
+
+        <!-- Inline Feedback Banner -->
+        <div id="ghAuthFeedback" class="gh-feedback-box"></div>
+
+        <!-- Onboarding Method Switcher -->
+        <div class="gh-auth-tabs">
+          <button id="ghTabTokenBtn" class="gh-auth-tab active" onclick="setGhAuthMode('token')">🔑 Quick Token</button>
+          <button id="ghTabOAuthBtn" class="gh-auth-tab" onclick="setGhAuthMode('oauth')">🌐 Browser OAuth</button>
+        </div>
+
+        <!-- Mode 1: Guided 2-Step Token Setup (Works standalone without `gh` CLI) -->
+        <div id="ghAuthTokenPane" style="display: flex; flex-direction: column; gap: 7px;">
+          <div class="gh-step-box">
+            <div class="gh-step-badge">Step 1 • Generate Token (Pre-filled Scopes)</div>
+            <div style="font-size: 10px; color: var(--text-muted); line-height: 1.35;">
+              Opens GitHub with <code style="font-weight: 800;">repo</code> + <code style="font-weight: 800;">read:user</code> pre-checked. Click <b>Generate token</b> and copy it.
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button class="neo-btn btn-blue" style="flex: 1;" onclick="ghOpenTokenHelp('classic')">🔑 Open Classic Token ↗</button>
+              <button class="gh-mini-btn" onclick="ghOpenTokenHelp('fine')" title="Fine-Grained token: grant Contents Read & Write">Fine-Grained ↗</button>
+            </div>
+          </div>
+
+          <div class="gh-step-box">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div class="gh-step-badge">Step 2 • Paste &amp; Verify</div>
+              <span id="ghTokenTypeBadge" style="font-size: 9px; font-weight: 800; color: var(--text-muted);">Supports ghp_ / github_pat_</span>
+            </div>
+            <div style="display: flex; gap: 5px; align-items: center;">
+              <input type="password" id="ghTokenInput" class="gh-input" style="flex: 1;" placeholder="Paste token (ghp_... or github_pat_...)" autocomplete="off" oninput="onGhTokenInputChanged()">
+              <button class="gh-mini-btn" style="padding: 5px 7px; background: var(--bg-canvas);" onclick="toggleGhTokenVisibility()" title="Show/Hide token">👁</button>
+            </div>
+            <button id="ghConnectTokenBtn" class="neo-btn btn-yellow" onclick="ghLoginToken()">✓ Verify &amp; Save to Keychain</button>
+          </div>
+        </div>
+
+        <!-- Mode 2: RFC 8628 GitHub OAuth Device Flow (Browser Sign-In) -->
+        <div id="ghAuthOAuthPane" style="display: none; flex-direction: column; gap: 7px;">
+          <div class="gh-step-box">
+            <div class="gh-step-badge">Sign in via GitHub.com (Device Flow)</div>
+            <div style="font-size: 10px; color: var(--text-muted); line-height: 1.35;">
+              Sign in right inside your web browser with an 8-digit verification code — zero tokens to copy.
+            </div>
+
+            <div id="ghOAuthStartArea" style="display: flex; flex-direction: column; gap: 6px;">
+              <div id="ghOAuthClientRow" style="display: flex; flex-direction: column; gap: 4px;">
+                <label style="font-size: 9.5px; font-weight: 800; color: var(--text-muted);">GitHub OAuth App Client ID</label>
+                <div style="display: flex; gap: 5px;">
+                  <input type="text" id="ghOAuthClientIdInput" class="gh-input" style="flex: 1;" placeholder="Ov23li... (from your GitHub OAuth App)">
+                  <button class="gh-mini-btn" onclick="ghSaveOAuthClientId()">Save</button>
+                </div>
+              </div>
+              <button id="ghStartOAuthBtn" class="neo-btn btn-green" onclick="ghStartDeviceFlow()">🌐 Start Browser Sign-In</button>
+            </div>
+
+            <div id="ghOAuthPendingBox" class="gh-device-code-box" style="display: none;">
+              <div style="font-size: 10px; font-weight: 900;">Enter this code on GitHub:</div>
+              <div id="ghDeviceUserCode" class="gh-device-code-text">---- ----</div>
+              <div style="display: flex; gap: 6px;">
+                <button class="neo-btn btn-blue" style="flex: 1;" onclick="ghCopyAndOpenDeviceUrl()">📋 Copy &amp; Open GitHub ↗</button>
+                <button class="gh-mini-btn" style="background: var(--accent-red); color: #111827;" onclick="ghCancelDeviceFlow()">Cancel</button>
+              </div>
+              <div id="ghDevicePollStatus" style="font-size: 9.5px; font-weight: 800;">⏳ Waiting for browser authorization...</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtle footer status when `gh` CLI wasn't detected -->
+        <div id="ghCliMissingFooter" style="display: flex; justify-content: space-between; align-items: center; padding-top: 2px; border-top: 1px dashed var(--border-color); font-size: 9.5px; color: var(--text-muted);">
+          <span>GitHub CLI not detected — standalone auth ready</span>
+          <button class="gh-mini-btn" style="background: var(--bg-card); color: var(--text-main); padding: 2px 6px;" onclick="ghRecheckCli()">↻ Recheck</button>
         </div>
       </div>
 
@@ -1584,13 +1767,18 @@
       <div id="ghWorkspaceBox" style="display: none; flex-direction: column; gap: 10px;">
         <div class="gh-user-strip">
           <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
-            <img id="ghAvatarImg" class="gh-avatar" src="" alt="avatar">
+            <img id="ghAvatarImg" class="gh-avatar" src="" alt="avatar" onerror="this.style.display='none'">
             <div style="min-width: 0;">
               <div id="ghUserLogin" style="font-size: 11.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@user</div>
-              <div style="font-size: 9.5px; font-weight: 700;">Live GitHub Sync</div>
+              <div id="ghDiagPills" class="gh-diag-pills">
+                <span class="gh-diag-pill">Live GitHub Sync</span>
+              </div>
             </div>
           </div>
-          <button class="gh-mini-btn" style="background: var(--accent-red);" onclick="ghLogout()">Logout / Demo</button>
+          <div style="display: flex; gap: 4px; flex-shrink: 0;">
+            <button class="gh-mini-btn" style="background: var(--accent-primary);" onclick="ghVerifyConnection()" title="Re-verify scopes and API quota">↻</button>
+            <button class="gh-mini-btn" style="background: var(--accent-red); color: #111827;" onclick="ghLogout()">Logout</button>
+          </div>
         </div>
 
         <!-- Auto-Push Option -->
@@ -1706,7 +1894,7 @@
         <button class="branch-merge-btn" onclick="openMergeModal()" title="3-Way Branch Merge & Conflict Resolver">🔀 Merge</button>
       </div>
 
-      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.0 ↻</button>
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.1 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -2168,7 +2356,7 @@
                   <span class="commit-meta">${escapeHtml(c.author)} • GitHub Remote</span>
                 </div>
               </div>
-              <button class="checkout-btn" onclick="openExternalSafe('${escapeHtml(c.html_url || '')}')">View ↗</button>
+              <button class="checkout-btn" data-url="${escapeHtml(c.html_url || '')}" onclick="openExternalSafe(this.dataset.url)">View ↗</button>
             </div>
           `).join('');
         }
@@ -2188,7 +2376,7 @@
                 <span class="commit-meta">${escapeHtml(c.author)} • ${c.size}B ${c.is_dedup ? '• <b style="color:#16A34A;">DEDUP</b>' : ''}</span>
               </div>
             </div>
-            <button class="checkout-btn" onclick="actionCheckout('${escapeHtml(c.id)}')">Checkout</button>
+            <button class="checkout-btn" data-cid="${escapeHtml(c.id)}" onclick="actionCheckout(this.dataset.cid)">Checkout</button>
           </div>
         `).join('');
       }
@@ -2199,7 +2387,7 @@
         undoList.innerHTML = `<span style="font-size: 9px; color: #9CA3AF; text-align: center;">[Empty]</span>`;
       } else {
         undoList.innerHTML = state.undoStack.map(item => `
-          <div class="stack-node" title="${item.desc}">TX#${item.id} ${item.type}</div>
+          <div class="stack-node" title="${escapeHtml(item.desc)}">TX#${Number(item.id)} ${escapeHtml(item.type)}</div>
         `).join('');
       }
 
@@ -2208,7 +2396,7 @@
         redoList.innerHTML = `<span style="font-size: 9px; color: #9CA3AF; text-align: center;">[Empty]</span>`;
       } else {
         redoList.innerHTML = state.redoStack.map(item => `
-          <div class="stack-node" title="${item.desc}">TX#${item.id} ${item.type}</div>
+          <div class="stack-node" title="${escapeHtml(item.desc)}">TX#${Number(item.id)} ${escapeHtml(item.type)}</div>
         `).join('');
       }
 
@@ -2513,7 +2701,7 @@
             verBtn.textContent = `🚀 v${info.latest_version} Ready!`;
           }
           if (updateMode === 'available') {
-            bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${info.latest_version}</span> is ready.`;
+            bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${escapeHtml(info.latest_version)}</span> is ready.`;
             btn.disabled = false;
             btn.innerText = info.can_self_update ? '⚡ Download & Update' : '🌐 Get Update';
             document.getElementById('updateProgressWrap').classList.remove('show');
@@ -2521,7 +2709,7 @@
           banner.classList.add('show');
           logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
         } else if (info && info.ok) {
-          const curVer = info.current_version || '1.2.0';
+          const curVer = info.current_version || '1.4.1';
           if (manual && verBtn) {
             verBtn.textContent = `✓ Up to date (v${curVer})`;
             logTerminal(`[UPDATE] You are running the latest version (v${curVer}).`, 'green');
@@ -2532,7 +2720,7 @@
             verBtn.textContent = `v${curVer} ↻`;
           }
         } else {
-          const curVer = (info && info.current_version) ? info.current_version : '1.2.0';
+          const curVer = (info && info.current_version) ? info.current_version : '1.4.1';
           if (manual && verBtn) {
             verBtn.textContent = '⚠ Offline / Retry ↻';
             logTerminal(`[UPDATE] Could not reach GitHub: ${info && info.error ? info.error : 'Network unavailable'}`, 'yellow');
@@ -2559,7 +2747,7 @@
         if (st.status === 'downloading' || st.status === 'extracting') {
           progressWrap.classList.add('show');
           progressFill.style.width = `${st.percent || 0}%`;
-          bannerText.innerHTML = `<b>Updating...</b> ${st.message}`;
+          bannerText.innerHTML = `<b>Updating...</b> ${escapeHtml(st.message)}`;
           btn.disabled = true;
           btn.innerText = st.status === 'extracting' ? '📦 Extracting...' : `⬇️ ${st.percent}%`;
         } else if (st.status === 'ready') {
@@ -2567,7 +2755,7 @@
           updatePollTimer = null;
           updateMode = 'ready';
           progressWrap.classList.remove('show');
-          bannerText.innerHTML = `<b>Update Downloaded!</b> Vision <b>v${st.version}</b> is ready to install.`;
+          bannerText.innerHTML = `<b>Update Downloaded!</b> Vision <b>v${escapeHtml(st.version)}</b> is ready to install.`;
           btn.disabled = false;
           btn.style.background = '#FEF08A';
           btn.innerText = '🔄 Restart to Update';
@@ -2577,7 +2765,7 @@
           updatePollTimer = null;
           updateMode = 'available';
           progressWrap.classList.remove('show');
-          bannerText.innerHTML = `<b>Update Warning:</b> ${st.message}`;
+          bannerText.innerHTML = `<b>Update Warning:</b> ${escapeHtml(st.message)}`;
           btn.disabled = false;
           btn.innerText = '🌐 Open Release';
           logTerminal(`[UPDATE ERROR] ${st.message}`, 'yellow');
@@ -2643,8 +2831,10 @@
 
     function openExternalSafe(url) {
       if (!url) return;
-      if (hasPywebview()) window.pywebview.api.open_external_url(url);
-      else window.open(url, '_blank');
+      const clean = String(url).trim();
+      if (!/^https?:\/\//i.test(clean)) return;
+      if (hasPywebview()) window.pywebview.api.open_external_url(clean);
+      else window.open(clean, '_blank', 'noopener,noreferrer');
     }
 
     function setCommitTab(tab) {
@@ -2664,16 +2854,22 @@
 
     function renderGitHubWorkspace(state) {
       const gh = (state && state.github) || {};
+      const diag = gh.diagnostics || {};
       const headerBtn = document.getElementById('ghHeaderBtn');
       const headerLabel = document.getElementById('ghHeaderLabel');
       const authCard = document.getElementById('ghAuthCard');
       const wsBox = document.getElementById('ghWorkspaceBox');
-      const cliBtn = document.getElementById('ghCliLoginBtn');
+      const cliDetectedBox = document.getElementById('ghCliDetectedBox');
+      const cliMissingFooter = document.getElementById('ghCliMissingFooter');
+      const oauthInput = document.getElementById('ghOAuthClientIdInput');
       const editorTitle = document.getElementById('editorFileTitle');
       const editorBadge = document.getElementById('editorModeBadge');
 
-      if (cliBtn) {
-        cliBtn.style.display = gh.ghCliAvailable === false ? 'none' : 'flex';
+      const cliAvail = gh.ghCliAvailable === true;
+      if (cliDetectedBox) cliDetectedBox.style.display = cliAvail ? 'flex' : 'none';
+      if (cliMissingFooter) cliMissingFooter.style.display = cliAvail ? 'none' : 'flex';
+      if (oauthInput && diag.oauthClientId && document.activeElement !== oauthInput) {
+        oauthInput.value = diag.oauthClientId;
       }
 
       if (gh.connected && gh.user) {
@@ -2685,8 +2881,36 @@
         }
         authCard.style.display = 'none';
         wsBox.style.display = 'flex';
-        document.getElementById('ghAvatarImg').src = gh.user.avatar_url || '';
+        const avatarEl = document.getElementById('ghAvatarImg');
+        if (avatarEl) {
+          if (gh.user.avatar_url) {
+            avatarEl.src = gh.user.avatar_url;
+            avatarEl.style.display = 'block';
+          } else {
+            avatarEl.style.display = 'none';
+          }
+        }
         document.getElementById('ghUserLogin').textContent = `@${gh.user.login}`;
+
+        const diagPillsEl = document.getElementById('ghDiagPills');
+        if (diagPillsEl) {
+          const pills = [];
+          const storeLabel = diag.storageBackend === 'macos_keychain' ? '🔒 Keychain' : '📄 Vault 0600';
+          pills.push(`<span class="gh-diag-pill">${storeLabel}</span>`);
+          if (diag.authSource && diag.authSource !== 'none') {
+            pills.push(`<span class="gh-diag-pill">${escapeHtml(diag.authSource)}</span>`);
+          }
+          if (Array.isArray(diag.scopes) && diag.scopes.length > 0) {
+            pills.push(`<span class="gh-diag-pill">scope: ${escapeHtml(diag.scopes[0])}</span>`);
+          } else if (diag.tokenType && diag.tokenType !== 'unknown') {
+            pills.push(`<span class="gh-diag-pill">${escapeHtml(diag.tokenType)}</span>`);
+          }
+          if (typeof diag.rateLimitRemaining === 'number' && typeof diag.rateLimitLimit === 'number') {
+            pills.push(`<span class="gh-diag-pill">${diag.rateLimitRemaining}/${diag.rateLimitLimit} API</span>`);
+          }
+          diagPillsEl.innerHTML = pills.join('');
+        }
+
         document.getElementById('ghAutoPushCheck').checked = gh.autoPush !== false;
 
         filterGhRepos(gh.repos || [], gh.activeRepo);
@@ -2701,7 +2925,7 @@
             filesList.innerHTML = `<div style="font-size: 10px; color: var(--text-muted); text-align: center; padding: 8px;">Empty branch. Click '+ New File' to add code.</div>`;
           } else {
             filesList.innerHTML = files.map(f => `
-              <div class="gh-list-item ${gh.activeFile === f.path ? 'active' : ''}" onclick="ghOpenFile('${escapeHtml(f.path)}')">
+              <div class="gh-list-item ${gh.activeFile === f.path ? 'active' : ''}" data-path="${escapeHtml(f.path)}" onclick="ghOpenFile(this.dataset.path)">
                 <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">📄 ${escapeHtml(f.path)}</span>
                 <span class="gh-list-meta">${f.size || 0}B</span>
               </div>
@@ -2743,7 +2967,7 @@
       repoListEl.innerHTML = filtered.map(r => {
         const isActive = activeRepo && activeRepo.full_name === r.full_name;
         return `
-          <div class="gh-list-item ${isActive ? 'active' : ''}" onclick="ghSelectRepo('${escapeHtml(r.owner)}', '${escapeHtml(r.name)}')">
+          <div class="gh-list-item ${isActive ? 'active' : ''}" data-owner="${escapeHtml(r.owner)}" data-repo="${escapeHtml(r.name)}" onclick="ghSelectRepo(this.dataset.owner, this.dataset.repo)">
             <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${r.private ? '🔒' : '🌐'} ${escapeHtml(r.name)}</span>
             <span class="gh-list-meta">${escapeHtml(r.default_branch || 'main')}</span>
           </div>
@@ -2751,31 +2975,186 @@
       }).join('');
     }
 
+    let ghDeviceFlowTimer = null;
+    let ghActiveDeviceFlow = null;
+
+    function setGhAuthFeedback(msg, kind = 'info') {
+      const box = document.getElementById('ghAuthFeedback');
+      if (!box) return;
+      if (!msg) {
+        box.className = 'gh-feedback-box';
+        box.textContent = '';
+        return;
+      }
+      box.textContent = msg;
+      box.className = `gh-feedback-box show ${kind}`;
+    }
+
+    function setGhAuthMode(mode) {
+      const isToken = mode !== 'oauth';
+      document.getElementById('ghTabTokenBtn').classList.toggle('active', isToken);
+      document.getElementById('ghTabOAuthBtn').classList.toggle('active', !isToken);
+      document.getElementById('ghAuthTokenPane').style.display = isToken ? 'flex' : 'none';
+      document.getElementById('ghAuthOAuthPane').style.display = isToken ? 'none' : 'flex';
+      setGhAuthFeedback('');
+    }
+
+    function onGhTokenInputChanged() {
+      const val = (document.getElementById('ghTokenInput').value || '').trim();
+      const badge = document.getElementById('ghTokenTypeBadge');
+      if (!badge) return;
+      if (val.startsWith('ghp_')) badge.textContent = '✓ Classic Token';
+      else if (val.startsWith('github_pat_')) badge.textContent = '✓ Fine-Grained Token';
+      else if (val.startsWith('gho_')) badge.textContent = '✓ OAuth Token';
+      else badge.textContent = 'Supports ghp_ / github_pat_';
+    }
+
+    function toggleGhTokenVisibility() {
+      const inp = document.getElementById('ghTokenInput');
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    }
+
+    function ghRecheckCli() {
+      if (!hasPywebview()) return;
+      window.pywebview.api.gh_recheck_cli().then(res => {
+        renderUI(res.state);
+        setGhAuthFeedback(res.message, res.ok ? 'success' : 'info');
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
     function ghLoginCli() {
       if (!hasPywebview()) return;
+      setGhAuthFeedback('Connecting via local GitHub CLI...', 'info');
       logTerminal('🐙 Connecting via GitHub CLI...', 'cyan');
       window.pywebview.api.gh_login_cli().then(res => {
         renderUI(res.state);
+        if (!res.ok) setGhAuthFeedback(res.message, 'error');
+        else setGhAuthFeedback('');
         logTerminal(res.message, res.ok ? 'green' : 'yellow');
       });
     }
 
     function ghLoginToken() {
       const tok = document.getElementById('ghTokenInput').value.trim();
-      if (!tok || !hasPywebview()) return;
+      if (!tok) {
+        setGhAuthFeedback('Paste your GitHub token first (click Step 1 above to create one).', 'error');
+        return;
+      }
+      if (!hasPywebview()) return;
+      const btn = document.getElementById('ghConnectTokenBtn');
+      if (btn) btn.disabled = true;
+      setGhAuthFeedback('Verifying token & repository permissions...', 'info');
       logTerminal('🐙 Authenticating GitHub token...', 'cyan');
       window.pywebview.api.gh_login_token(tok).then(res => {
-        if (res.ok) document.getElementById('ghTokenInput').value = '';
+        if (btn) btn.disabled = false;
+        if (res.ok) {
+          document.getElementById('ghTokenInput').value = '';
+          onGhTokenInputChanged();
+          setGhAuthFeedback('');
+        } else {
+          setGhAuthFeedback(res.message, 'error');
+        }
         renderUI(res.state);
         logTerminal(res.message, res.ok ? 'green' : 'yellow');
       });
     }
 
-    function ghOpenTokenHelp() {
-      openExternalSafe('https://github.com/settings/tokens/new?description=Vision+Desktop+App&scopes=repo,read:user');
+    function ghOpenTokenHelp(kind = 'classic') {
+      if (kind === 'fine') {
+        openExternalSafe('https://github.com/settings/personal-access-tokens/new');
+        setGhAuthFeedback('Select Repositories + Grant Contents: Read and write, then paste token below.', 'info');
+      } else {
+        openExternalSafe('https://github.com/settings/tokens/new?description=Vision+Desktop+App&scopes=repo,read:user');
+        setGhAuthFeedback('Scroll down on GitHub, click "Generate token", and paste it into Step 2.', 'info');
+      }
+    }
+
+    function ghSaveOAuthClientId() {
+      const cid = (document.getElementById('ghOAuthClientIdInput').value || '').trim();
+      if (!hasPywebview()) return;
+      window.pywebview.api.gh_set_oauth_client_id(cid).then(res => {
+        renderUI(res.state);
+        setGhAuthFeedback(res.message, res.ok ? 'success' : 'error');
+      });
+    }
+
+    function ghStartDeviceFlow() {
+      if (!hasPywebview()) return;
+      const cid = (document.getElementById('ghOAuthClientIdInput').value || '').trim();
+      setGhAuthFeedback('Requesting 8-digit verification code from GitHub...', 'info');
+      window.pywebview.api.gh_start_device_flow(cid).then(res => {
+        if (!res.ok || !res.flow) {
+          setGhAuthFeedback(res.message || 'Could not start OAuth Device Flow.', 'error');
+          return;
+        }
+        ghActiveDeviceFlow = res.flow;
+        document.getElementById('ghOAuthStartArea').style.display = 'none';
+        document.getElementById('ghOAuthPendingBox').style.display = 'flex';
+        document.getElementById('ghDeviceUserCode').textContent = res.flow.user_code;
+        document.getElementById('ghDevicePollStatus').textContent = '⏳ Click Copy & Open GitHub to authorize...';
+        setGhAuthFeedback('');
+        startDeviceFlowPolling((res.flow.interval || 5) * 1000, cid);
+      });
+    }
+
+    function ghCopyAndOpenDeviceUrl() {
+      if (!ghActiveDeviceFlow) return;
+      const code = ghActiveDeviceFlow.user_code;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).catch(() => {});
+      }
+      openExternalSafe(ghActiveDeviceFlow.verification_uri || 'https://github.com/login/device');
+      document.getElementById('ghDevicePollStatus').textContent = `⏳ Code ${code} copied — awaiting browser approval...`;
+    }
+
+    function startDeviceFlowPolling(intervalMs, clientId) {
+      if (ghDeviceFlowTimer) clearInterval(ghDeviceFlowTimer);
+      ghDeviceFlowTimer = setInterval(() => {
+        if (!ghActiveDeviceFlow || !hasPywebview()) return;
+        window.pywebview.api.gh_poll_device_flow(ghActiveDeviceFlow.device_code, clientId).then(res => {
+          if (res.status === 'authorized') {
+            ghCancelDeviceFlow(false);
+            setGhAuthFeedback('');
+            renderUI(res.state);
+            logTerminal(res.message, 'green');
+          } else if (res.status === 'error') {
+            ghCancelDeviceFlow(false);
+            setGhAuthFeedback(res.message, 'error');
+            logTerminal(res.message, 'yellow');
+          } else if (res.slowDown) {
+            startDeviceFlowPolling(intervalMs + 5000, clientId);
+          }
+        });
+      }, intervalMs);
+    }
+
+    function ghCancelDeviceFlow(showMsg = true) {
+      if (ghDeviceFlowTimer) {
+        clearInterval(ghDeviceFlowTimer);
+        ghDeviceFlowTimer = null;
+      }
+      ghActiveDeviceFlow = null;
+      const startArea = document.getElementById('ghOAuthStartArea');
+      const pendingBox = document.getElementById('ghOAuthPendingBox');
+      if (startArea) startArea.style.display = 'flex';
+      if (pendingBox) pendingBox.style.display = 'none';
+      if (showMsg) setGhAuthFeedback('Browser OAuth sign-in cancelled.', 'info');
+    }
+
+    function ghVerifyConnection() {
+      if (!hasPywebview()) return;
+      logTerminal('🐙 Re-verifying GitHub scopes & rate limit...', 'cyan');
+      window.pywebview.api.gh_verify_connection().then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
     }
 
     function ghLogout() {
+      ghCancelDeviceFlow(false);
+      setGhAuthFeedback('');
       if (!hasPywebview()) return;
       window.pywebview.api.gh_logout().then(res => {
         activeCommitTab = 'local';
