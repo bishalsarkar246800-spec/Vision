@@ -443,6 +443,35 @@ class ContentAddressableStorage:
             ht_diagnostics=self._blob_table.get_diagnostics()
         )
 
+    def restore_blob(
+        self,
+        fingerprint: str,
+        payload: str,
+        first_commit_id: str,
+        created_at: str = "",
+        reference_count: int = 1,
+    ) -> ContentBlob:
+        """Restores a previously persisted ContentBlob node directly into the custom HashTable."""
+        blob = ContentBlob(fingerprint=fingerprint, payload=payload, first_commit_id=first_commit_id)
+        if created_at:
+            blob.created_at = created_at
+        blob.reference_count = max(1, int(reference_count))
+        self._blob_table.put(fingerprint, blob)
+        return blob
+
+    def restore_counters(
+        self,
+        total_commits_processed: int,
+        dedup_hits: int,
+        total_raw_bytes: int,
+        unique_stored_bytes: int,
+    ) -> None:
+        """Restores deduplication & byte accounting counters from disk persistence."""
+        self._total_commits_processed = max(0, int(total_commits_processed))
+        self._dedup_hits = max(0, int(dedup_hits))
+        self._total_raw_bytes = max(0, int(total_raw_bytes))
+        self._unique_stored_bytes = max(0, int(unique_stored_bytes))
+
 
 # =============================================================================
 # 4. COMMIT MODEL & GRAPH
@@ -1478,6 +1507,113 @@ class VersionControlEngine:
             description=f"Abort merge of '{src}'",
         )
         return True, f"Aborted merge of '{src}'. Working buffer restored to '{self.current_branch}' HEAD."
+
+    def restore_from_components(
+        self,
+        author: str,
+        current_branch: str,
+        head_commit_id: Optional[str],
+        commit_seq: int,
+        working_buffer: str,
+        lsn_counter: int,
+        tx_counter: int,
+        cas_counters: Tuple[int, int, int, int],
+        blobs: List[Tuple[str, str, str, str, int]],
+        commits: List[Tuple[str, Optional[str], Optional[str], str, str, str, str, int, bool, int, int, str]],
+        branches: List[Tuple[str, Optional[str]]],
+        staged_entries: List[Tuple[int, str, str, str, str]],
+        undo_entries: List[Tuple[int, str, str, str, str, str]],
+        redo_entries: List[Tuple[int, str, str, str, str, str]],
+    ) -> None:
+        """
+        Reconstructs complete VersionControlEngine state from persisted primitives using ONLY
+        custom DSA structures (Stack, Queue, HashTable, lists, and tuples; zero built-in dicts/sets).
+        """
+        self.author = author or "Vision User"
+        self.rollback_engine = TransactionRollbackEngine()
+        self.staging_buffer = WriteAheadStagingBuffer()
+        self.cas_storage = ContentAddressableStorage()
+        self._commit_table = HashTable(initial_capacity=16)
+        self._commit_history_list = []
+        self._branch_table = HashTable(initial_capacity=16)
+        self._branch_names = []
+        self._pending_merge = None
+
+        # Restore CAS HashTable nodes & counters
+        for fp, payload, first_cid, created_at, refs in blobs:
+            self.cas_storage.restore_blob(fp, payload, first_cid, created_at, refs)
+        self.cas_storage.restore_counters(*cas_counters)
+
+        # Restore Commit DAG HashTable & chronological list
+        for (
+            cid,
+            pid,
+            mpid,
+            blob_hash,
+            msg,
+            c_author,
+            ts,
+            lsn,
+            is_dedup,
+            byte_size,
+            seq_num,
+            b_name,
+        ) in commits:
+            rec = CommitRecord(
+                commit_id=cid,
+                parent_id=pid,
+                blob_hash=blob_hash,
+                message=msg,
+                author=c_author,
+                staged_lsn=lsn,
+                is_deduplicated=is_dedup,
+                byte_size=byte_size,
+                seq_num=seq_num,
+                branch_name=b_name,
+                merge_parent_id=mpid,
+            )
+            if ts:
+                rec.timestamp = ts
+            self._commit_table.put(cid, rec)
+            self._commit_history_list.append(rec)
+
+        # Restore branches HashTable
+        for b_name, b_head in branches:
+            if not self._branch_table.contains(b_name):
+                self._branch_names.append(b_name)
+            self._branch_table.put(b_name, b_head)
+
+        if not self._branch_names:
+            self._branch_names.append("main")
+            self._branch_table.put("main", None)
+
+        self.current_branch = current_branch if self._branch_table.contains(current_branch) else self._branch_names[0]
+        self._head_commit_id = head_commit_id if (head_commit_id and self._commit_table.contains(head_commit_id)) else self._branch_table.get(self.current_branch)
+        self._commit_seq = max(len(self._commit_history_list), int(commit_seq))
+
+        # Restore FIFO WAL staging queue (preserved front -> rear)
+        for lsn, payload, fp, s_author, s_ts in staged_entries:
+            entry = StagedChange(lsn=lsn, payload=payload, fingerprint=fp, author=s_author)
+            if s_ts:
+                entry.timestamp = s_ts
+            self.staging_buffer._queue.enqueue(entry)
+        self.staging_buffer._lsn_counter = max(0, int(lsn_counter))
+
+        # Restore Dual-Stack undo/redo history (to_list returns top -> bottom, so push in reverse)
+        for tx_id, op_type, prev_c, new_c, desc, tx_ts in reversed(undo_entries):
+            tx = TransactionRecord(tx_id=tx_id, op_type=op_type, prev_content=prev_c, new_content=new_c, description=desc)
+            if tx_ts:
+                tx.timestamp = tx_ts
+            self.rollback_engine._undo_stack.push(tx)
+
+        for tx_id, op_type, prev_c, new_c, desc, tx_ts in reversed(redo_entries):
+            tx = TransactionRecord(tx_id=tx_id, op_type=op_type, prev_content=prev_c, new_content=new_c, description=desc)
+            if tx_ts:
+                tx.timestamp = tx_ts
+            self.rollback_engine._redo_stack.push(tx)
+
+        self.rollback_engine._active_buffer = working_buffer if working_buffer is not None else ""
+        self.rollback_engine._tx_counter = max(1000, int(tx_counter))
 
 
 # =============================================================================

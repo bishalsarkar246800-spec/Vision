@@ -28,7 +28,7 @@ try:
 except ImportError:
     certifi = None
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
 
 
@@ -93,6 +93,7 @@ if _HERE not in sys.path:
 
 from version_engine import VersionControlEngine, OperationType
 from github_sync import GitHubSyncClient, GitHubSyncError
+from disk_store import VisionDiskStore, DiskStoreError, DEFAULT_WORKSPACE_DIR
 
 
 class VisionBridge:
@@ -101,9 +102,13 @@ class VisionBridge:
     All methods are directly callable from JavaScript via `window.pywebview.api.<method>()`.
     """
 
-    def __init__(self):
+    def __init__(self, workspace_dir: str = DEFAULT_WORKSPACE_DIR, auto_restore_disk: bool = True):
         self.engine = VersionControlEngine(author="Vision User")
         self.gh = GitHubSyncClient()
+        self.disk = VisionDiskStore(base_dir=workspace_dir)
+        self.auto_save_disk = True
+        self._active_workspace_name = "default"
+        self._last_disk_saved_at = None
         self.auto_push_github = True
         self._gh_repos = []
         self._gh_files = []
@@ -126,7 +131,25 @@ class VisionBridge:
             "    dataset = [10, 20, 30]\n"
             "    return sum(dataset)"
         )
-        self.engine.write_replace(self.initial_code, "Initial buffer load")
+        restored = False
+        if auto_restore_disk and self.disk.exists(self._active_workspace_name):
+            try:
+                meta = self.disk.load_workspace(self.engine, self._active_workspace_name)
+                self._last_disk_saved_at = meta.get("savedAt")
+                restored = True
+            except DiskStoreError:
+                restored = False
+        if not restored:
+            self.engine.write_replace(self.initial_code, "Initial buffer load")
+
+    def _auto_save_disk_if_enabled(self) -> None:
+        if not self.auto_save_disk:
+            return
+        try:
+            meta = self.disk.save_workspace(self.engine, self._active_workspace_name)
+            self._last_disk_saved_at = meta.get("savedAt")
+        except DiskStoreError:
+            pass
 
     def get_diff_text(self) -> str:
         head_id = self.engine.head_commit_id
@@ -291,6 +314,13 @@ class VisionBridge:
                 "ghCliAvailable": self._gh_cli_available,
                 "diagnostics": self.gh.get_auth_diagnostics(),
             },
+            "disk": {
+                "autoSave": self.auto_save_disk,
+                "activeWorkspace": self._active_workspace_name,
+                "lastSavedAt": self._last_disk_saved_at,
+                "storageDir": self.disk.base_dir,
+                "workspaces": self.disk.list_workspaces(),
+            },
             "telemetry": {
                 "totalSnapshots": tele.total_commit_payloads,
                 "uniqueBlobs": tele.unique_blobs,
@@ -305,6 +335,7 @@ class VisionBridge:
 
     def write(self, text: str, desc: str = "Editor update"):
         self.engine.write_replace(text, desc)
+        self._auto_save_disk_if_enabled()
         return self.get_state()
 
     def update_buffer(self, text: str):
@@ -313,6 +344,8 @@ class VisionBridge:
 
     def stage(self):
         ok, staged, val, msg = self.engine.stage()
+        if ok:
+            self._auto_save_disk_if_enabled()
         return {
             "ok": ok,
             "message": msg if ok else f"Stage Rejected: {val.error_message}",
@@ -321,6 +354,8 @@ class VisionBridge:
 
     def commit(self, message: str):
         ok, rec, msg = self.engine.commit(message)
+        if ok:
+            self._auto_save_disk_if_enabled()
         if ok and self.gh.is_connected and self.gh.active_owner and self.auto_push_github:
             target_file = self.gh.active_file_path or "vision_snapshot.txt"
             try:
@@ -350,6 +385,8 @@ class VisionBridge:
 
     def undo(self):
         ok, rec, msg = self.engine.undo()
+        if ok:
+            self._auto_save_disk_if_enabled()
         return {
             "ok": ok,
             "message": f"Undid: {rec.description}" if ok else msg,
@@ -358,6 +395,8 @@ class VisionBridge:
 
     def redo(self):
         ok, rec, msg = self.engine.redo()
+        if ok:
+            self._auto_save_disk_if_enabled()
         return {
             "ok": ok,
             "message": f"Redid: {rec.description}" if ok else msg,
@@ -366,6 +405,7 @@ class VisionBridge:
 
     def clear(self):
         self.engine.clear_buffer()
+        self._auto_save_disk_if_enabled()
         return self.get_state()
 
     def reset(self):
@@ -373,6 +413,7 @@ class VisionBridge:
         self.engine = VersionControlEngine(author=author)
         self._remote_baseline_content = None
         self.engine.write_replace(self.initial_code, "Initial buffer load")
+        self._auto_save_disk_if_enabled()
         return self.get_state()
 
     def checkout(self, commit_id: str):
@@ -380,6 +421,8 @@ class VisionBridge:
         if self.engine._branch_table.contains((commit_id or "").strip()):
             return self.checkout_branch(commit_id.strip())
         ok, rec, msg = self.engine.checkout(commit_id)
+        if ok:
+            self._auto_save_disk_if_enabled()
         return {
             "ok": ok,
             "message": msg,
@@ -404,6 +447,8 @@ class VisionBridge:
                 }
 
         ok, msg = self.engine.create_branch(clean_name)
+        if ok:
+            self._auto_save_disk_if_enabled()
         if ok and self.gh.is_connected and self.gh.active_owner:
             msg = f"Created branch '{clean_name}' locally & on GitHub ({self.gh.active_full_name})!"
         return {
@@ -415,6 +460,8 @@ class VisionBridge:
     def checkout_branch(self, name: str):
         clean_name = (name or "").strip()
         ok, msg = self.engine.checkout_branch(clean_name)
+        if ok:
+            self._auto_save_disk_if_enabled()
         if ok and self.gh.is_connected and self.gh.active_owner:
             self._refresh_remote_branch_view(load_active_file=True)
             msg = f"Switched to GitHub branch '{clean_name}' ({self.gh.active_full_name})."
@@ -436,6 +483,8 @@ class VisionBridge:
                     "state": self.get_state(),
                 }
         ok, msg = self.engine.delete_branch(clean_name)
+        if ok:
+            self._auto_save_disk_if_enabled()
         if ok and self.gh.is_connected and self.gh.active_owner:
             msg = f"Deleted branch '{clean_name}' locally & on GitHub."
         return {
@@ -558,6 +607,8 @@ class VisionBridge:
     def complete_merge(self, message: str = ""):
         clean_msg = (message or "").strip() or None
         ok, rec, msg = self.engine.complete_merge(clean_msg)
+        if ok:
+            self._auto_save_disk_if_enabled()
         if ok and self.gh.is_connected and self.gh.active_owner and self.auto_push_github:
             target_file = self.gh.active_file_path or "vision_snapshot.txt"
             try:
@@ -583,9 +634,90 @@ class VisionBridge:
 
     def abort_merge(self):
         ok, msg = self.engine.abort_merge()
+        if ok:
+            self._auto_save_disk_if_enabled()
         return {
             "ok": ok,
             "message": msg,
+            "state": self.get_state(),
+        }
+
+    # -------------------------------------------------------------------------
+    # Local Disk Persistence API Methods (Save / Load / Manage Workspaces)
+    # -------------------------------------------------------------------------
+
+    def disk_save(self, workspace_name: str = ""):
+        """Saves the full Vision DSA engine snapshot atomically to disk."""
+        target = (workspace_name or "").strip() or self._active_workspace_name or "default"
+        try:
+            meta = self.disk.save_workspace(self.engine, target)
+            self._active_workspace_name = meta["workspace"]
+            self._last_disk_saved_at = meta["savedAt"]
+            return {
+                "ok": True,
+                "meta": meta,
+                "message": (
+                    f"Saved workspace '{meta['workspace']}' to disk "
+                    f"({meta['commitsCount']} commits, {meta['uniqueBlobs']} CAS blobs, {meta['sizeBytes']}B)."
+                ),
+                "state": self.get_state(),
+            }
+        except DiskStoreError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def disk_load(self, workspace_name: str = "default"):
+        """Restores a saved workspace snapshot from disk into the active DSA engine."""
+        target = (workspace_name or "").strip() or "default"
+        try:
+            meta = self.disk.load_workspace(self.engine, target)
+            self._active_workspace_name = meta["workspace"]
+            self._last_disk_saved_at = meta["savedAt"]
+            self._remote_baseline_content = None
+            return {
+                "ok": True,
+                "meta": meta,
+                "message": (
+                    f"Loaded workspace '{meta['workspace']}' from disk "
+                    f"({meta['commitsCount']} commits, branch '{self.engine.branch}')."
+                ),
+                "state": self.get_state(),
+            }
+        except DiskStoreError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def disk_list(self):
+        """Returns all saved workspace snapshots currently stored on disk."""
+        items = self.disk.list_workspaces()
+        return {
+            "ok": True,
+            "workspaces": items,
+            "message": f"Found {len(items)} saved local workspace(s).",
+            "state": self.get_state(),
+        }
+
+    def disk_delete(self, workspace_name: str):
+        """Deletes a saved workspace snapshot file from disk."""
+        target = (workspace_name or "").strip()
+        try:
+            self.disk.delete_workspace(target)
+            if self._active_workspace_name == target:
+                self._last_disk_saved_at = None
+            return {
+                "ok": True,
+                "message": f"Deleted saved workspace '{target}' from disk.",
+                "state": self.get_state(),
+            }
+        except DiskStoreError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def disk_set_auto_save(self, enabled: bool):
+        """Enables or disables automatic persistence after commits/branches/stages."""
+        self.auto_save_disk = bool(enabled)
+        if self.auto_save_disk:
+            self._auto_save_disk_if_enabled()
+        return {
+            "ok": True,
+            "message": f"Local Disk Auto-Save {'ENABLED' if self.auto_save_disk else 'DISABLED'}.",
             "state": self.get_state(),
         }
 
@@ -894,8 +1026,26 @@ class VisionBridge:
         args = parts[1].strip() if len(parts) > 1 else ""
 
         if cmd == "help":
-            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, merge <branch|--continue|--abort>, log, diff, clear, reset, status"
+            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, merge <branch|--continue|--abort>, save [name], load [name], workspaces, log, diff, clear, reset, status"
             return {"ok": True, "output": out, "state": self.get_state()}
+
+        elif cmd == "save":
+            res = self.disk_save(args)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
+
+        elif cmd == "load":
+            res = self.disk_load(args or self._active_workspace_name)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
+
+        elif cmd == "workspaces":
+            ws_list = self.disk.list_workspaces()
+            if not ws_list:
+                return {"ok": True, "output": f"No saved workspaces yet in {self.disk.base_dir}. Run 'save [name]'.", "state": self.get_state()}
+            lines = [
+                f"{'* ' if w['name'] == self._active_workspace_name else '  '}{w['name']:<18} [{w['branch']}] {w['commitsCount']} commits ({w['sizeBytes']}B) • {w['savedAt']}"
+                for w in ws_list
+            ]
+            return {"ok": True, "output": "\n".join(lines), "state": self.get_state()}
 
         elif cmd == "merge":
             if not args:

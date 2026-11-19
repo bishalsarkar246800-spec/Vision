@@ -1872,6 +1872,40 @@
     </div>
   </div>
 
+  <!-- LOCAL DISK STORAGE / WORKSPACE VAULT MODAL -->
+  <div id="vaultModalBackdrop" class="merge-modal-backdrop" onclick="if(event.target===this) closeVaultModal()">
+    <div class="merge-modal">
+      <div class="merge-modal-header" style="background: var(--accent-green);">
+        <span>💾 Local Disk Persistence &amp; Vault</span>
+        <button class="update-close-btn" onclick="closeVaultModal()" title="Close">✕</button>
+      </div>
+      <div class="merge-modal-body">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1.5px solid var(--border-color); border-radius: 8px; background: var(--bg-canvas);">
+          <div style="min-width: 0;">
+            <div style="font-size: 11px; font-weight: 900; display: flex; align-items: center; gap: 6px; margin-bottom: 3px;"><span>Active Workspace:</span><span id="vaultActiveName" class="badge-pill" style="background: var(--accent-primary);">default</span></div>
+            <div id="vaultLastSavedText" style="font-size: 9.5px; color: var(--text-muted);">Not saved to disk yet</div>
+          </div>
+          <label style="display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; cursor: pointer; flex-shrink: 0;">
+            <input type="checkbox" id="vaultAutoSaveCheck" checked onchange="toggleDiskAutoSave(this.checked)">
+            <span>Auto-Save</span>
+          </label>
+        </div>
+
+        <div style="display: flex; gap: 6px;">
+          <input id="vaultNewNameInput" type="text" class="gh-input" style="flex: 1;" placeholder="Snapshot name (e.g. default, milestone-1)">
+          <button class="neo-btn btn-yellow" style="padding: 6px 12px;" onclick="actionSaveNamedWorkspace()">💾 Save Snapshot</button>
+        </div>
+
+        <div style="font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; color: var(--text-muted);">
+          Saved Snapshots on Disk
+        </div>
+        <div id="vaultWorkspaceList" class="gh-list" style="max-height: 220px;">
+          <div style="font-size: 10.5px; color: var(--text-muted); text-align: center; padding: 14px;">No saved disk snapshots yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOP HEADER BAR -->
   <header class="header-bar">
     <div class="header-left">
@@ -1894,7 +1928,7 @@
         <button class="branch-merge-btn" onclick="openMergeModal()" title="3-Way Branch Merge & Conflict Resolver">🔀 Merge</button>
       </div>
 
-      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.1 ↻</button>
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.2 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -1948,7 +1982,11 @@
           <div class="card-title">
             <span>✏️</span> <span id="editorFileTitle">Active Working Buffer</span>
           </div>
-          <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
+          <div style="display: flex; align-items: center; gap: 5px;">
+            <button id="diskSaveQuickBtn" class="gh-mini-btn" style="background: var(--accent-green);" onclick="actionSaveToDisk()" title="Save workspace to local disk (Ctrl/Cmd+S)">💾 Save</button>
+            <button id="diskVaultBtn" class="gh-mini-btn" style="background: var(--bg-canvas); color: var(--text-main);" onclick="openVaultModal()" title="Manage saved local workspaces on disk">📂 Vault</button>
+            <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
+          </div>
         </div>
         <div class="editor-body">
           <div id="mergeConflictStrip" class="merge-conflict-strip">
@@ -2205,6 +2243,13 @@
       return Promise.resolve(localEngine);
     }
 
+    codeEditor.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        actionSaveToDisk();
+      }
+    });
+
     codeEditor.addEventListener('scroll', () => {
       lineNumbers.scrollTop = codeEditor.scrollTop;
     });
@@ -2332,6 +2377,9 @@
 
       // Pending Merge / Conflict Resolver Sync
       renderMergeUI(state);
+
+      // Local Disk Vault Metadata
+      renderDiskVault(state);
 
       // Commit List (DSA Local vs GitHub Remote tab)
       const commitTabsWrap = document.getElementById('commitTabsWrap');
@@ -3383,6 +3431,118 @@
         renderUI(res.state);
         logTerminal(res.message, 'yellow');
         closeMergeModal();
+      });
+    }
+
+    // =========================================================================
+    // LOCAL DISK PERSISTENCE / WORKSPACE VAULT
+    // =========================================================================
+    function renderDiskVault(state) {
+      const disk = (state && state.disk) || {};
+      const activeEl = document.getElementById('vaultActiveName');
+      const lastEl = document.getElementById('vaultLastSavedText');
+      const autoEl = document.getElementById('vaultAutoSaveCheck');
+      const quickBtn = document.getElementById('diskSaveQuickBtn');
+      const listEl = document.getElementById('vaultWorkspaceList');
+
+      if (activeEl) activeEl.textContent = disk.activeWorkspace || 'default';
+      if (autoEl) autoEl.checked = disk.autoSave !== false;
+      if (lastEl) {
+        lastEl.textContent = disk.lastSavedAt
+          ? `Last saved: ${disk.lastSavedAt} (${disk.autoSave !== false ? 'Auto-Save ON' : 'Manual'})`
+          : `Auto-Save ${disk.autoSave !== false ? 'ON' : 'OFF'} • Not saved this session`;
+      }
+      if (quickBtn) {
+        quickBtn.title = disk.lastSavedAt
+          ? `Saved ${disk.lastSavedAt} — Click or press Cmd/Ctrl+S to save now`
+          : 'Save workspace snapshot to local disk (Ctrl/Cmd+S)';
+      }
+      if (!listEl) return;
+      const workspaces = disk.workspaces || [];
+      if (workspaces.length === 0) {
+        listEl.innerHTML = `<div style="font-size: 10.5px; color: var(--text-muted); text-align: center; padding: 14px;">No saved disk snapshots yet. Click <b>Save Snapshot</b> above.</div>`;
+        return;
+      }
+      listEl.innerHTML = workspaces.map(w => `
+        <div class="gh-list-item ${w.name === (disk.activeWorkspace || 'default') ? 'active' : ''}" style="cursor: default;">
+          <div style="min-width: 0; flex: 1;">
+            <div style="font-size: 11px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+              💾 ${escapeHtml(w.name)}
+              <span class="gh-list-meta" style="margin-left: 4px;">${escapeHtml(w.branch || 'main')}</span>
+            </div>
+            <div style="font-size: 9.5px; opacity: 0.8;">
+              ${Number(w.commitsCount || 0)} commits • ${Number(w.branchesCount || 1)} branch(es) • ${Number(w.sizeBytes || 0)}B • ${escapeHtml(w.savedAt || '')}
+            </div>
+          </div>
+          <div style="display: flex; gap: 4px; flex-shrink: 0;">
+            <button class="gh-mini-btn" style="background: var(--accent-blue);" data-name="${escapeHtml(w.name)}" onclick="actionLoadWorkspace(this.dataset.name)">Load</button>
+            <button class="gh-mini-btn" style="background: var(--accent-red);" data-name="${escapeHtml(w.name)}" onclick="actionDeleteWorkspace(this.dataset.name)">✕</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openVaultModal() {
+      if (hasPywebview()) {
+        window.pywebview.api.disk_list().then(res => {
+          if (res && res.state) renderUI(res.state);
+        });
+      } else {
+        renderDiskVault(localEngine);
+      }
+      document.getElementById('vaultModalBackdrop').classList.add('open');
+    }
+
+    function closeVaultModal() {
+      document.getElementById('vaultModalBackdrop').classList.remove('open');
+    }
+
+    function actionSaveToDisk(nameOverride = '') {
+      if (!hasPywebview()) return;
+      flushBufferSync().then(() => {
+        return window.pywebview.api.disk_save(nameOverride);
+      }).then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function actionSaveNamedWorkspace() {
+      const inp = document.getElementById('vaultNewNameInput');
+      const name = (inp ? inp.value : '').trim();
+      if (!hasPywebview()) return;
+      flushBufferSync().then(() => {
+        return window.pywebview.api.disk_save(name);
+      }).then(res => {
+        if (res && res.state) renderUI(res.state);
+        if (res && res.ok && inp) inp.value = '';
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function actionLoadWorkspace(name) {
+      if (!hasPywebview() || !name) return;
+      codeEditor.blur();
+      window.pywebview.api.disk_load(name).then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'cyan' : 'yellow');
+        if (res && res.ok) closeVaultModal();
+      });
+    }
+
+    function actionDeleteWorkspace(name) {
+      if (!hasPywebview() || !name) return;
+      window.pywebview.api.disk_delete(name).then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'yellow' : 'red');
+      });
+    }
+
+    function toggleDiskAutoSave(enabled) {
+      if (!hasPywebview()) return;
+      window.pywebview.api.disk_set_auto_save(Boolean(enabled)).then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, 'cyan');
       });
     }
 

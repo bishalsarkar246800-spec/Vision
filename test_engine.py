@@ -740,7 +740,7 @@ class TestCommercialGitHubAuth(unittest.TestCase):
         from gui_app import VisionBridge
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            bridge = VisionBridge()
+            bridge = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=False)
             bridge.gh = GitHubSyncClient(config_path=os.path.join(tmpdir, "bridge.json"), use_keychain=False)
 
             with patch.object(GitHubSyncClient, "detect_gh_cli_token", return_value=None):
@@ -800,14 +800,15 @@ class TestCommercialGitHubAuth(unittest.TestCase):
                 client.get_file_content("alice", "repo", "../secrets.txt", "main")
 
             # 3. Ensure get_state never exposes raw token
-            bridge = VisionBridge()
+            bridge = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=False)
             bridge.gh = client
             bridge.gh.user = {"login": "alice"}
             state_json = repr(bridge.get_state())
             self.assertNotIn("ghp_valid123", state_json)
 
-            # 4. Updater domain allowlist + Zip-Slip protection + v1.4.1 > v1.4.0 upgrade check
-            self.assertEqual(APP_VERSION, "1.4.1")
+            # 4. Updater domain allowlist + Zip-Slip protection + v1.4.2 > v1.4.1 > v1.4.0 upgrade check
+            self.assertEqual(APP_VERSION, "1.4.2")
+            self.assertGreater(_parse_version_tuple("1.4.2"), _parse_version_tuple("1.4.1"))
             self.assertGreater(_parse_version_tuple("1.4.1"), _parse_version_tuple("1.4.0"))
             self.assertTrue(_is_trusted_update_url("https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.4.1/Vision-macOS-v1.4.1.zip"))
             self.assertTrue(_is_trusted_update_url("https://objects.githubusercontent.com/github-production-release-asset/123.zip"))
@@ -824,6 +825,122 @@ class TestCommercialGitHubAuth(unittest.TestCase):
             with zipfile.ZipFile(good_zip, "w") as zf:
                 zf.writestr("Vision.app/Contents/Info.plist", "<plist/>")
             _validate_zip_safe(good_zip)
+
+
+class TestDiskPersistence(unittest.TestCase):
+    """Tests atomic save/load local disk storage, security bounds, and VisionBridge auto-restore."""
+
+    def test_workspace_name_sanitization_and_corrupt_handling(self):
+        import os
+        import tempfile
+        from disk_store import VisionDiskStore, DiskStoreError, sanitize_workspace_name
+        from version_engine import VersionControlEngine
+
+        self.assertEqual(sanitize_workspace_name(""), "default")
+        self.assertEqual(sanitize_workspace_name("milestone-1.2_a"), "milestone-1.2_a")
+        for bad in ("../secret", "/etc/passwd", "dir\\ws", ".hidden", "has space!", "x" * 60):
+            with self.assertRaises(DiskStoreError):
+                sanitize_workspace_name(bad)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = VisionDiskStore(base_dir=tmpdir)
+            engine = VersionControlEngine()
+            with self.assertRaises(DiskStoreError):
+                store.load_workspace(engine, "nonexistent")
+
+            bad_file = os.path.join(tmpdir, "broken.vision.json")
+            with open(bad_file, "w", encoding="utf-8") as f:
+                f.write("{not valid json")
+            with self.assertRaises(DiskStoreError):
+                store.load_workspace(engine, "broken")
+
+    def test_full_engine_roundtrip_cas_branches_merge_and_stacks(self):
+        import os
+        import stat
+        import tempfile
+        from disk_store import VisionDiskStore
+        from version_engine import VersionControlEngine
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = VisionDiskStore(base_dir=tmpdir)
+            eng1 = VersionControlEngine(author="Bishal")
+            eng1.write_replace("v1 = 10", "Load v1")
+            eng1.stage()
+            _, c1, _ = eng1.commit("Commit 1")
+
+            eng1.create_branch("feature-disk")
+            eng1.checkout_branch("feature-disk")
+            eng1.write_replace("v2 = 20", "Edit v2")
+            eng1.stage()
+            _, c2, _ = eng1.commit("Commit 2")
+
+            # Revert back to v1 content to record a CAS deduplication hit
+            eng1.write_replace("v1 = 10", "Revert duplicate")
+            eng1.stage()
+            _, c3, _ = eng1.commit("Commit 3 dedup")
+            self.assertTrue(c3.is_deduplicated)
+
+            # Add an extra staged WAL entry + an undone tx in redo stack
+            eng1.write_replace("temp_live = (1 + 2)", "Temporary live")
+            eng1.write_replace("temp_undone = 99", "Undone edit")
+            eng1.undo()
+            eng1.stage()
+
+            meta = store.save_workspace(eng1, "proj-alpha")
+            self.assertEqual(meta["commitsCount"], 3)
+            self.assertEqual(meta["branchesCount"], 2)
+            self.assertEqual(meta["uniqueBlobs"], 2)
+            mode = os.stat(meta["path"]).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+
+            # Restore into a fresh engine instance
+            eng2 = VersionControlEngine()
+            store.load_workspace(eng2, "proj-alpha")
+            self.assertEqual(eng2.branch, "feature-disk")
+            self.assertEqual(eng2.working_buffer, "temp_live = (1 + 2)")
+            self.assertEqual(eng2.head_commit_id, c3.commit_id)
+            self.assertEqual(len(eng2.get_commit_log()), 3)
+            self.assertEqual(eng2.cas_storage.get_telemetry().dedup_hits, 1)
+            self.assertEqual(eng2.staging_buffer.queue_size, 1)
+            self.assertEqual(eng2.rollback_engine.redo_depth, 1)
+
+            # Verify redo & checkout still work after restore
+            r_ok, _, _ = eng2.redo()
+            self.assertTrue(r_ok)
+            self.assertEqual(eng2.working_buffer, "temp_undone = 99")
+
+            c_ok, _, _ = eng2.checkout(c1.commit_id)
+            self.assertTrue(c_ok)
+            self.assertEqual(eng2.working_buffer, "v1 = 10")
+
+    def test_bridge_auto_save_restore_and_cli_commands(self):
+        import tempfile
+        from gui_app import VisionBridge
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            b1 = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=True)
+            b1.write("alpha = [1, 2, 3]", "Write alpha")
+            b1.stage()
+            res_c = b1.commit("Persist alpha")
+            self.assertTrue(res_c["ok"])
+            self.assertIsNotNone(res_c["state"]["disk"]["lastSavedAt"])
+
+            # Named snapshot + CLI commands
+            cmd_save = b1.run_cli_command("save milestone-1")
+            self.assertTrue(cmd_save["ok"])
+            cmd_ws = b1.run_cli_command("workspaces")
+            self.assertIn("milestone-1", cmd_ws["output"])
+
+            # Fresh bridge instance in same dir must automatically restore 'default' workspace!
+            b2 = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=True)
+            self.assertEqual(b2.engine.working_buffer, "alpha = [1, 2, 3]")
+            self.assertEqual(len(b2.engine.get_commit_log()), 1)
+
+            # Delete named snapshot cleanly
+            del_res = b2.disk_delete("milestone-1")
+            self.assertTrue(del_res["ok"])
+            names = [w["name"] for w in b2.disk_list()["workspaces"]]
+            self.assertNotIn("milestone-1", names)
 
 
 if __name__ == "__main__":
