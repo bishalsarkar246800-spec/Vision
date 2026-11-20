@@ -28,7 +28,7 @@ try:
 except ImportError:
     certifi = None
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
 
 
@@ -328,7 +328,8 @@ class VisionBridge:
                 "bytesSaved": tele.bytes_saved,
                 "capacity": diag.capacity,
                 "collisions": diag.collisions,
-                "loadFactor": round(diag.load_factor, 3)
+                "loadFactor": round(diag.load_factor, 3),
+                "hashMode": self.engine.hash_algorithm
             },
             "buckets": buckets
         }
@@ -410,7 +411,8 @@ class VisionBridge:
 
     def reset(self):
         author = self.gh.user["login"] if self.gh.is_connected and self.gh.user else "Vision User"
-        self.engine = VersionControlEngine(author=author)
+        curr_algo = getattr(self.engine, "hash_algorithm", "djb2")
+        self.engine = VersionControlEngine(author=author, hash_algorithm=curr_algo)
         self._remote_baseline_content = None
         self.engine.write_replace(self.initial_code, "Initial buffer load")
         self._auto_save_disk_if_enabled()
@@ -722,6 +724,33 @@ class VisionBridge:
         }
 
     # -------------------------------------------------------------------------
+    # Cryptographic Hashing & Integrity Verification (DJB2 / Optional SHA-256)
+    # -------------------------------------------------------------------------
+
+    def set_hash_mode(self, mode: str):
+        """Switches CAS & WAL content fingerprinting between 'djb2' (40-hex) and 'sha256' (64-hex)."""
+        ok, msg = self.engine.set_hash_algorithm(mode)
+        if ok:
+            self._auto_save_disk_if_enabled()
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state(),
+        }
+
+    def verify_integrity(self):
+        """Cryptographically verifies every stored CAS blob & commit digest against its payload."""
+        valid, checked, failed, msg = self.engine.verify_integrity()
+        return {
+            "ok": valid,
+            "valid": valid,
+            "checked": checked,
+            "failed": failed,
+            "message": msg,
+            "state": self.get_state(),
+        }
+
+    # -------------------------------------------------------------------------
     # GitHub Live Sync API Methods
     # -------------------------------------------------------------------------
 
@@ -1026,8 +1055,19 @@ class VisionBridge:
         args = parts[1].strip() if len(parts) > 1 else ""
 
         if cmd == "help":
-            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, merge <branch|--continue|--abort>, save [name], load [name], workspaces, log, diff, clear, reset, status"
+            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, merge <branch|--continue|--abort>, hash [djb2|sha256], verify, save [name], load [name], workspaces, log, diff, clear, reset, status"
             return {"ok": True, "output": out, "state": self.get_state()}
+
+        elif cmd == "hash":
+            if not args:
+                mode_label = "SHA-256 (64-hex)" if self.engine.hash_algorithm == "sha256" else "DJB2 + Polynomial (40-hex)"
+                return {"ok": True, "output": f"Active Hash Mode: {self.engine.hash_algorithm} ({mode_label})", "state": self.get_state()}
+            res = self.set_hash_mode(args)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
+
+        elif cmd == "verify":
+            res = self.verify_integrity()
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
 
         elif cmd == "save":
             res = self.disk_save(args)

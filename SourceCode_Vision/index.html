@@ -1928,7 +1928,7 @@
         <button class="branch-merge-btn" onclick="openMergeModal()" title="3-Way Branch Merge & Conflict Resolver">🔀 Merge</button>
       </div>
 
-      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.2 ↻</button>
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.5.0 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -1978,14 +1978,14 @@
     <section class="col-left">
       <!-- 1. Active Working Buffer -->
       <div class="card">
-        <div class="card-header">
-          <div class="card-title">
-            <span>✏️</span> <span id="editorFileTitle">Active Working Buffer</span>
+        <div class="card-header" style="gap: 6px;">
+          <div class="card-title" style="min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+            <span>✏️</span> <span id="editorFileTitle">Working Buffer</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 5px;">
-            <button id="diskSaveQuickBtn" class="gh-mini-btn" style="background: var(--accent-green);" onclick="actionSaveToDisk()" title="Save workspace to local disk (Ctrl/Cmd+S)">💾 Save</button>
-            <button id="diskVaultBtn" class="gh-mini-btn" style="background: var(--bg-canvas); color: var(--text-main);" onclick="openVaultModal()" title="Manage saved local workspaces on disk">📂 Vault</button>
-            <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
+          <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+            <button id="diskSaveQuickBtn" class="gh-mini-btn" style="background: var(--accent-green); white-space: nowrap;" onclick="actionSaveToDisk()" title="Save workspace to local disk (Ctrl/Cmd+S)">💾 Save</button>
+            <button id="diskVaultBtn" class="gh-mini-btn" style="background: var(--bg-canvas); color: var(--text-main); white-space: nowrap;" onclick="openVaultModal()" title="Manage saved local workspaces on disk">📂 Vault</button>
+            <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary); white-space: nowrap;">Editor</span>
           </div>
         </div>
         <div class="editor-body">
@@ -2126,16 +2126,23 @@
         </div>
       </div>
 
-      <!-- 3. Hash Table (DJB2) -->
+      <!-- 3. Hash Table (DJB2 / Optional SHA-256) -->
       <div class="card">
-        <div class="card-header">
-          <div class="card-title">
-            <span>#️⃣</span> Hash Table (DJB2)
+        <div class="card-header" style="gap: 6px;">
+          <div class="card-title" style="white-space: nowrap;">
+            <span>#️⃣</span> <span id="hashAlgoTitle">Hash Table (DJB2)</span>
           </div>
-          <span id="dedupBadge" class="badge-pill" style="background: var(--accent-primary);">0 Deduplications</span>
+          <span id="dedupBadge" class="badge-pill" style="background: var(--accent-primary); white-space: nowrap;">0 Deduplications</span>
         </div>
         <div class="hashtable-container">
-          <div class="hashtable-formula">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+            <div class="commit-tabs" title="Select Content Hashing Algorithm">
+              <button id="hashBtnDjb2" class="commit-tab-btn active" onclick="actionSetHashMode('djb2')">DJB2-40</button>
+              <button id="hashBtnSha256" class="commit-tab-btn" onclick="actionSetHashMode('sha256')">SHA-256</button>
+            </div>
+            <button id="hashVerifyBtn" class="gh-mini-btn" style="background: var(--accent-green); padding: 2px 8px; white-space: nowrap;" onclick="actionVerifyIntegrity()" title="Verify cryptographic integrity of all commits & CAS blobs">🛡 Verify</button>
+          </div>
+          <div id="hashFormulaBanner" class="hashtable-formula">
             Separate Chaining with rolling polynomial hash: <i>H = &sum;(c<sub>i</sub> &times; 137<sup>i</sup>) mod M</i>
           </div>
           <div id="bucketsList" class="buckets-list">
@@ -2468,6 +2475,19 @@
 
       // Hash Table & Telemetry
       const tele = state.telemetry || {};
+      const hashMode = (tele.hashMode || 'djb2').toLowerCase();
+      const titleEl = document.getElementById('hashAlgoTitle');
+      const formulaEl = document.getElementById('hashFormulaBanner');
+      const btnDjb2 = document.getElementById('hashBtnDjb2');
+      const btnSha = document.getElementById('hashBtnSha256');
+      if (titleEl) titleEl.textContent = hashMode === 'sha256' ? 'Hash Table (SHA-256)' : 'Hash Table (DJB2)';
+      if (btnDjb2) btnDjb2.classList.toggle('active', hashMode !== 'sha256');
+      if (btnSha) btnSha.classList.toggle('active', hashMode === 'sha256');
+      if (formulaEl) {
+        formulaEl.innerHTML = hashMode === 'sha256'
+          ? 'Cryptographic Mode: <b>FIPS 180-4 SHA-256 (256-bit, 64 hex)</b> + Separate Chaining'
+          : 'Separate Chaining with rolling polynomial hash: <i>H = &sum;(c<sub>i</sub> &times; 137<sup>i</sup>) mod M</i>';
+      }
       document.getElementById('dedupBadge').innerText = `${tele.dedupHits || 0} Deduplications`;
 
       document.getElementById('telemetryStrip').innerHTML = `
@@ -3543,6 +3563,31 @@
       window.pywebview.api.disk_set_auto_save(Boolean(enabled)).then(res => {
         if (res && res.state) renderUI(res.state);
         logTerminal(res.message, 'cyan');
+      });
+    }
+
+    function actionSetHashMode(mode) {
+      if (!hasPywebview()) return;
+      window.pywebview.api.set_hash_mode(mode).then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function actionVerifyIntegrity() {
+      if (!hasPywebview()) return;
+      const btn = document.getElementById('hashVerifyBtn');
+      window.pywebview.api.verify_integrity().then(res => {
+        if (res && res.state) renderUI(res.state);
+        logTerminal(res.message, res.valid ? 'green' : 'red');
+        if (btn) {
+          btn.style.background = res.valid ? 'var(--accent-green)' : 'var(--accent-red)';
+          btn.textContent = res.valid ? `✓ Verified (${res.checked})` : `⚠ Tamper!`;
+          setTimeout(() => {
+            btn.style.background = 'var(--accent-green)';
+            btn.textContent = '🛡 Verify';
+          }, 3000);
+        }
       });
     }
 

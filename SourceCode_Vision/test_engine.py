@@ -806,10 +806,10 @@ class TestCommercialGitHubAuth(unittest.TestCase):
             state_json = repr(bridge.get_state())
             self.assertNotIn("ghp_valid123", state_json)
 
-            # 4. Updater domain allowlist + Zip-Slip protection + v1.4.2 > v1.4.1 > v1.4.0 upgrade check
-            self.assertEqual(APP_VERSION, "1.4.2")
+            # 4. Updater domain allowlist + Zip-Slip protection + v1.5.0 > v1.4.2 upgrade check
+            self.assertEqual(APP_VERSION, "1.5.0")
+            self.assertGreater(_parse_version_tuple("1.5.0"), _parse_version_tuple("1.4.2"))
             self.assertGreater(_parse_version_tuple("1.4.2"), _parse_version_tuple("1.4.1"))
-            self.assertGreater(_parse_version_tuple("1.4.1"), _parse_version_tuple("1.4.0"))
             self.assertTrue(_is_trusted_update_url("https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.4.1/Vision-macOS-v1.4.1.zip"))
             self.assertTrue(_is_trusted_update_url("https://objects.githubusercontent.com/github-production-release-asset/123.zip"))
             self.assertFalse(_is_trusted_update_url("https://evil.example.com/payload.zip"))
@@ -941,6 +941,88 @@ class TestDiskPersistence(unittest.TestCase):
             self.assertTrue(del_res["ok"])
             names = [w["name"] for w in b2.disk_list()["workspaces"]]
             self.assertNotIn("milestone-1", names)
+
+
+class TestOptionalSHA256Hashing(unittest.TestCase):
+    """Tests pure from-scratch FIPS 180-4 SHA-256 digests, CAS mode switching, and tamper verification."""
+
+    def test_pure_sha256_matches_nist_and_stdlib(self):
+        import hashlib
+        from dsa_core import sha256_hex, compute_content_fingerprint, DSAError
+
+        samples = [
+            "",
+            "abc",
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            "Vision DSA Engine 🚀 Unicode Test " * 8,
+            "A" * 64,
+            "B" * 55,
+            "C" * 56,
+        ]
+        for s in samples:
+            expected = hashlib.sha256(s.encode("utf-8")).hexdigest()
+            self.assertEqual(sha256_hex(s), expected)
+            self.assertEqual(compute_content_fingerprint(s, algorithm="sha256"), expected)
+            self.assertEqual(len(compute_content_fingerprint(s, algorithm="sha256")), 64)
+            self.assertEqual(len(compute_content_fingerprint(s, algorithm="djb2")), 40)
+
+        with self.assertRaises(DSAError):
+            compute_content_fingerprint("hello", algorithm="md5")
+
+    def test_engine_mode_switching_integrity_audit_and_tamper_detection(self):
+        import tempfile
+        from version_engine import VersionControlEngine
+        from gui_app import VisionBridge
+
+        engine = VersionControlEngine(author="Crypto Eng")
+        # Commit 1 in default DJB2 (40-hex)
+        engine.write_replace("mode = 'djb2'", "DJB2 baseline")
+        engine.stage()
+        ok1, c_djb2, _ = engine.commit("Commit DJB2")
+        self.assertTrue(ok1)
+        self.assertEqual(len(c_djb2.blob_hash), 40)
+
+        # Switch engine to SHA-256 (64-hex) and commit
+        ok_sw, msg_sw = engine.set_hash_algorithm("sha256")
+        self.assertTrue(ok_sw)
+        self.assertIn("SHA-256", msg_sw)
+
+        engine.write_replace("mode = 'sha256'", "SHA-256 commit")
+        engine.stage()
+        ok2, c_sha, _ = engine.commit("Commit SHA-256")
+        self.assertTrue(ok2)
+        self.assertEqual(len(c_sha.blob_hash), 64)
+        self.assertEqual(len(c_sha.commit_id), 64)
+
+        # Both legacy 40-hex DJB2 and 64-hex SHA-256 commits verify cleanly
+        valid, checked, failed, report = engine.verify_integrity()
+        self.assertTrue(valid)
+        self.assertEqual(failed, 0)
+        self.assertEqual(checked, 4)
+
+        # Simulate silent blob tampering in memory -> verify_integrity MUST catch it!
+        blob = engine.cas_storage.get_blob(c_sha.blob_hash)
+        blob.payload = "mode = 'TAMPERED'"
+        valid2, _, failed2, alert = engine.verify_integrity()
+        self.assertFalse(valid2)
+        self.assertGreaterEqual(failed2, 1)
+        self.assertIn("INTEGRITY ALERT", alert)
+
+        # Test Bridge CLI commands (`hash sha256`, `verify`) & disk persistence of hashMode
+        with tempfile.TemporaryDirectory() as tmpdir:
+            b1 = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=True)
+            res_hash = b1.run_cli_command("hash sha256")
+            self.assertTrue(res_hash["ok"])
+            self.assertEqual(res_hash["state"]["telemetry"]["hashMode"], "sha256")
+            b1.write("secure = True", "Write secure")
+            b1.stage()
+            b1.commit("Secure commit")
+            res_ver = b1.run_cli_command("verify")
+            self.assertTrue(res_ver["ok"])
+            self.assertIn("Integrity Verified", res_ver["output"])
+
+            b2 = VisionBridge(workspace_dir=tmpdir, auto_restore_disk=True)
+            self.assertEqual(b2.engine.hash_algorithm, "sha256")
 
 
 if __name__ == "__main__":

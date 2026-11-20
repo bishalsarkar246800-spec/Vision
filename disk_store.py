@@ -147,6 +147,7 @@ class VisionDiskStore:
             "workspace": safe_name,
             "savedAt": saved_at,
             "author": engine.author,
+            "hashAlgorithm": engine.hash_algorithm,
             "currentBranch": engine.current_branch,
             "headCommitId": engine.head_commit_id,
             "commitSeq": engine._commit_seq,
@@ -311,6 +312,7 @@ class VisionDiskStore:
             staged_entries=staged_entries,
             undo_entries=undo_entries,
             redo_entries=redo_entries,
+            hash_algorithm=str(doc.get("hashAlgorithm", "djb2")),
         )
 
         return {

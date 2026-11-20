@@ -262,9 +262,10 @@ class WriteAheadStagingBuffer:
     Changes must be validated for syntax equilibrium before entering the staging queue.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hash_algorithm: str = "djb2") -> None:
         self._queue: Queue = Queue()
         self._lsn_counter: int = 100
+        self.hash_algorithm: str = hash_algorithm
 
     @property
     def queue_size(self) -> int:
@@ -284,7 +285,7 @@ class WriteAheadStagingBuffer:
             return False, None, validation, f"Syntax Validation Failed: {validation.error_message}"
 
         self._lsn_counter += 1
-        fingerprint = compute_content_fingerprint(payload)
+        fingerprint = compute_content_fingerprint(payload, self.hash_algorithm)
         staged_entry = StagedChange(
             lsn=self._lsn_counter,
             payload=payload,
@@ -373,19 +374,20 @@ class ContentAddressableStorage:
     increments its reference count, achieving deduplication.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hash_algorithm: str = "djb2") -> None:
         self._blob_table: HashTable = HashTable(initial_capacity=16)
         self._total_commits_processed: int = 0
         self._dedup_hits: int = 0
         self._total_raw_bytes: int = 0
         self._unique_stored_bytes: int = 0
+        self.hash_algorithm: str = hash_algorithm
 
     def store_payload(self, payload: str, commit_id: str) -> Tuple[ContentBlob, bool]:
         """
         Stores payload in CAS.
         Returns (blob, was_deduplicated).
         """
-        fingerprint = compute_content_fingerprint(payload)
+        fingerprint = compute_content_fingerprint(payload, self.hash_algorithm)
         payload_bytes = len(payload.encode('utf-8'))
         self._total_commits_processed += 1
         self._total_raw_bytes += payload_bytes
@@ -617,14 +619,16 @@ class VersionControlEngine:
       - Commit Graph & Head pointer tracking
     """
 
-    def __init__(self, author: str = "Lead Engineer") -> None:
+    def __init__(self, author: str = "Lead Engineer", hash_algorithm: str = "djb2") -> None:
         self.author: str = author
         self.current_branch: str = "main"
+        clean_algo = (hash_algorithm or "djb2").strip().lower()
+        self.hash_algorithm: str = clean_algo if clean_algo in ("djb2", "sha256") else "djb2"
 
         # Core engines
         self.rollback_engine: TransactionRollbackEngine = TransactionRollbackEngine()
-        self.staging_buffer: WriteAheadStagingBuffer = WriteAheadStagingBuffer()
-        self.cas_storage: ContentAddressableStorage = ContentAddressableStorage()
+        self.staging_buffer: WriteAheadStagingBuffer = WriteAheadStagingBuffer(hash_algorithm=self.hash_algorithm)
+        self.cas_storage: ContentAddressableStorage = ContentAddressableStorage(hash_algorithm=self.hash_algorithm)
 
         # Commit graph storage using our custom HashTable
         self._commit_table: HashTable = HashTable(initial_capacity=16)
@@ -748,7 +752,7 @@ class VersionControlEngine:
         timestamp_str = time.strftime("%Y-%m-%d %H:%M:%S")
         parent_str = self._head_commit_id if self._head_commit_id else "ROOT"
         commit_seed = f"commit:{self._commit_seq}|parent:{parent_str}|msg:{message}|author:{self.author}|ts:{timestamp_str}"
-        commit_id = compute_content_fingerprint(commit_seed)
+        commit_id = compute_content_fingerprint(commit_seed, self.hash_algorithm)
 
         # Ingest payload into Content Addressable Storage (CAS) with Deduplication
         blob, was_deduplicated = self.cas_storage.store_payload(payload, commit_id)
@@ -1227,7 +1231,7 @@ class VersionControlEngine:
             f"merge:{self._commit_seq}|p1:{parent_str}|p2:{theirs_commit_id}|"
             f"msg:{message}|author:{self.author}|ts:{timestamp_str}"
         )
-        commit_id = compute_content_fingerprint(commit_seed)
+        commit_id = compute_content_fingerprint(commit_seed, self.hash_algorithm)
         blob, was_deduplicated = self.cas_storage.store_payload(payload, commit_id)
 
         self.staging_buffer._lsn_counter += 1
@@ -1508,6 +1512,45 @@ class VersionControlEngine:
         )
         return True, f"Aborted merge of '{src}'. Working buffer restored to '{self.current_branch}' HEAD."
 
+    def set_hash_algorithm(self, algorithm: str) -> Tuple[bool, str]:
+        """Switches active content hashing algorithm between 'djb2' (40-hex) and 'sha256' (64-hex)."""
+        algo = (algorithm or "").strip().lower()
+        if algo not in ("djb2", "sha256"):
+            return False, f"Invalid hash mode '{algorithm}'. Choose 'djb2' or 'sha256'."
+        self.hash_algorithm = algo
+        self.staging_buffer.hash_algorithm = algo
+        self.cas_storage.hash_algorithm = algo
+        label = "SHA-256 (64-hex FIPS 180-4)" if algo == "sha256" else "DJB2 + Polynomial Rolling (40-hex)"
+        return True, f"Switched hashing engine to {label}."
+
+    def verify_integrity(self) -> Tuple[bool, int, int, str]:
+        """
+        Verifies cryptographic integrity of all CAS blobs and commit records by
+        recomputing each payload's digest (64-char SHA-256 or 40-char DJB2).
+        """
+        checked = 0
+        failed = 0
+        for blob in self.cas_storage.get_all_blobs():
+            checked += 1
+            algo = "sha256" if len(blob.fingerprint) == 64 else "djb2"
+            expected = compute_content_fingerprint(blob.payload, algo)
+            if expected != blob.fingerprint:
+                failed += 1
+
+        for rec in self._commit_history_list:
+            checked += 1
+            blob = self.cas_storage.get_blob(rec.blob_hash)
+            if blob is None:
+                failed += 1
+                continue
+            algo = "sha256" if len(rec.blob_hash) == 64 else "djb2"
+            if compute_content_fingerprint(blob.payload, algo) != rec.blob_hash:
+                failed += 1
+
+        if failed == 0:
+            return True, checked, 0, f"Integrity Verified: All {checked} CAS blobs & commit references match their digests."
+        return False, checked, failed, f"INTEGRITY ALERT: {failed} of {checked} CAS/commit check(s) failed tamper verification!"
+
     def restore_from_components(
         self,
         author: str,
@@ -1524,15 +1567,18 @@ class VersionControlEngine:
         staged_entries: List[Tuple[int, str, str, str, str]],
         undo_entries: List[Tuple[int, str, str, str, str, str]],
         redo_entries: List[Tuple[int, str, str, str, str, str]],
+        hash_algorithm: str = "djb2",
     ) -> None:
         """
         Reconstructs complete VersionControlEngine state from persisted primitives using ONLY
         custom DSA structures (Stack, Queue, HashTable, lists, and tuples; zero built-in dicts/sets).
         """
         self.author = author or "Vision User"
+        clean_algo = (hash_algorithm or "djb2").strip().lower()
+        self.hash_algorithm = clean_algo if clean_algo in ("djb2", "sha256") else "djb2"
         self.rollback_engine = TransactionRollbackEngine()
-        self.staging_buffer = WriteAheadStagingBuffer()
-        self.cas_storage = ContentAddressableStorage()
+        self.staging_buffer = WriteAheadStagingBuffer(hash_algorithm=self.hash_algorithm)
+        self.cas_storage = ContentAddressableStorage(hash_algorithm=self.hash_algorithm)
         self._commit_table = HashTable(initial_capacity=16)
         self._commit_history_list = []
         self._branch_table = HashTable(initial_capacity=16)
