@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Vision Logo" src="assets/logo.svg" height="130" />
+  <img alt="Vision Logo" src="SourceCode_Vision/assets/logo.svg" height="130" />
   <h1 align="center">Vision</h1>
   <p align="center"><b>Lightweight In-Memory Version Control &amp; Transaction Engine</b></p>
   <p align="center">A high-performance versioning system featuring write-ahead logging, content-addressable storage, and byte-level deduplication — engineered completely from scratch without built-in dictionaries, sets, or queues.</p>
@@ -24,7 +24,7 @@
 
 <div align="center">
 
-<img src="assets/components_banner.svg" alt="Vision Core DSA Subsystems" width="900" />
+<img src="SourceCode_Vision/assets/components_banner.svg" alt="Vision Core DSA Subsystems" width="900" />
 
 </div>
 
@@ -87,18 +87,18 @@
 
 ### Running the Native Desktop App
 ```bash
-python3 gui_app.py
+cd SourceCode_Vision && python3 gui_app.py
 ```
 *(Or launch the compiled standalone bundle `Vision.app` on macOS).*
 
 ### Running the Interactive CLI Terminal
 ```bash
-python3 version_engine.py
+cd SourceCode_Vision && python3 version_engine.py
 ```
 
 ### Running the Comprehensive Test Suite
 ```bash
-python3 -m unittest test_engine.py -v
+cd SourceCode_Vision && python3 -m unittest test_engine.py -v
 ```
 
 ---
