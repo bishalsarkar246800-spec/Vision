@@ -461,12 +461,14 @@ class CommitRecord:
         'staged_lsn',
         'is_deduplicated',
         'byte_size',
-        'seq_num'
+        'seq_num',
+        'branch_name'
     )
 
     def __init__(self, commit_id: str, parent_id: Optional[str], blob_hash: str,
                  message: str, author: str, staged_lsn: int,
-                 is_deduplicated: bool, byte_size: int, seq_num: int) -> None:
+                 is_deduplicated: bool, byte_size: int, seq_num: int,
+                 branch_name: str = "main") -> None:
         self.commit_id: str = commit_id
         self.parent_id: Optional[str] = parent_id
         self.blob_hash: str = blob_hash
@@ -477,6 +479,7 @@ class CommitRecord:
         self.is_deduplicated: bool = is_deduplicated
         self.byte_size: int = byte_size
         self.seq_num: int = seq_num
+        self.branch_name: str = branch_name
 
     def __repr__(self) -> str:
         parent_str = self.parent_id[:8] if self.parent_id else "ROOT"
@@ -500,7 +503,7 @@ class VersionControlEngine:
 
     def __init__(self, author: str = "Lead Engineer") -> None:
         self.author: str = author
-        self.branch: str = "main"
+        self.current_branch: str = "main"
 
         # Core engines
         self.rollback_engine: TransactionRollbackEngine = TransactionRollbackEngine()
@@ -512,6 +515,15 @@ class VersionControlEngine:
         self._commit_history_list: List[CommitRecord] = []
         self._head_commit_id: Optional[str] = None
         self._commit_seq: int = 0
+
+        # Branch pointer table (Branch Name -> Head Commit ID)
+        self._branch_table: HashTable = HashTable(initial_capacity=16)
+        self._branch_names: List[str] = ["main"]
+        self._branch_table.put("main", None)
+
+    @property
+    def branch(self) -> str:
+        return self.current_branch
 
     @property
     def head_commit_id(self) -> Optional[str]:
@@ -624,7 +636,7 @@ class VersionControlEngine:
         # Ingest payload into Content Addressable Storage (CAS) with Deduplication
         blob, was_deduplicated = self.cas_storage.store_payload(payload, commit_id)
 
-        # Create Commit Record
+        # Create Commit Record with branch tracking
         commit_record = CommitRecord(
             commit_id=commit_id,
             parent_id=self._head_commit_id,
@@ -634,7 +646,8 @@ class VersionControlEngine:
             staged_lsn=latest_change.lsn,
             is_deduplicated=was_deduplicated,
             byte_size=blob.byte_size,
-            seq_num=self._commit_seq
+            seq_num=self._commit_seq,
+            branch_name=self.current_branch
         )
 
         # Store in Commit Hash Table and sequence list
@@ -642,12 +655,92 @@ class VersionControlEngine:
         self._commit_history_list.append(commit_record)
         self._head_commit_id = commit_id
 
+        # Advance active branch pointer to this commit
+        self._branch_table.put(self.current_branch, commit_id)
+
         msg_detail = (
-            f"Committed {commit_id[:10]} (Seq #{self._commit_seq}). "
+            f"Committed {commit_id[:10]} (Seq #{self._commit_seq}) on [{self.current_branch}]. "
             f"CAS Blob: {blob.fingerprint[:10]}... "
             f"Deduplicated: {'YES (reused existing storage node)' if was_deduplicated else 'NO (new blob created)'}."
         )
         return True, commit_record, msg_detail
+
+    # -------------------------------------------------------------------------
+    # Branching System Operations
+    # -------------------------------------------------------------------------
+
+    def create_branch(self, branch_name: str) -> Tuple[bool, str]:
+        """
+        Creates a new branch pointer pointing to current HEAD commit.
+        Does NOT automatically switch to it (similar to `git branch <name>`).
+        """
+        branch_name = branch_name.strip()
+        if not branch_name:
+            return False, "Branch name cannot be empty."
+        if any(c in branch_name for c in " ~^:?*[\\]\t\n"):
+            return False, f"Invalid characters in branch name '{branch_name}'."
+        if self._branch_table.contains(branch_name):
+            return False, f"Branch '{branch_name}' already exists."
+
+        # New branch points to current HEAD commit
+        self._branch_table.put(branch_name, self._head_commit_id)
+        self._branch_names.append(branch_name)
+        head_repr = self._head_commit_id[:10] if self._head_commit_id else "ROOT"
+        return True, f"Created branch '{branch_name}' at {head_repr}."
+
+    def checkout_branch(self, branch_name: str) -> Tuple[bool, str]:
+        """
+        Switches the active branch pointer to `branch_name`.
+        Restores the working buffer to that branch's HEAD commit snapshot.
+        """
+        branch_name = branch_name.strip()
+        if not self._branch_table.contains(branch_name):
+            return False, f"Branch '{branch_name}' does not exist."
+        if branch_name == self.current_branch:
+            return True, f"Already on branch '{branch_name}'."
+
+        target_commit_id = self._branch_table.get(branch_name)
+        self.current_branch = branch_name
+        self._head_commit_id = target_commit_id
+
+        if target_commit_id:
+            # Restore working buffer to this branch's HEAD commit
+            target_commit = self.get_commit_by_id(target_commit_id)
+            if target_commit:
+                payload = self.cas_storage.retrieve_payload(target_commit.blob_hash)
+                if payload is not None:
+                    self.rollback_engine.set_buffer_direct(
+                        content=payload,
+                        op_type=OperationType.CHECKOUT,
+                        description=f"Switched to branch '{branch_name}' at {target_commit.commit_id[:10]}"
+                    )
+        return True, f"Switched to branch '{branch_name}'."
+
+    def delete_branch(self, branch_name: str) -> Tuple[bool, str]:
+        """
+        Deletes a branch pointer. Cannot delete current active branch.
+        """
+        branch_name = branch_name.strip()
+        if branch_name == self.current_branch:
+            return False, f"Cannot delete the currently checked out branch '{branch_name}'. Switch to another branch first."
+        if not self._branch_table.contains(branch_name):
+            return False, f"Branch '{branch_name}' does not exist."
+
+        self._branch_table.delete(branch_name)
+        if branch_name in self._branch_names:
+            self._branch_names.remove(branch_name)
+        return True, f"Deleted branch '{branch_name}'."
+
+    def list_branches(self) -> List[Tuple[str, Optional[str], bool]]:
+        """
+        Returns list of (branch_name, head_commit_id, is_active) for all branches.
+        """
+        result = []
+        for name in self._branch_names:
+            if self._branch_table.contains(name):
+                c_id = self._branch_table.get(name)
+                result.append((name, c_id, name == self.current_branch))
+        return result
 
     # -------------------------------------------------------------------------
     # History & Checkout Operations
@@ -675,13 +768,20 @@ class VersionControlEngine:
 
     def checkout(self, commit_id_query: str) -> Tuple[bool, Optional[CommitRecord], str]:
         """
-        Restores the working buffer to the content of a historical commit.
+        Restores the working buffer to the content of a historical commit or branch.
         Records the checkout in the transaction rollback engine so the action
         can itself be undone!
         """
+        commit_id_query = commit_id_query.strip()
+        # If the query is a known branch name, delegate to checkout_branch
+        if self._branch_table.contains(commit_id_query):
+            ok, msg = self.checkout_branch(commit_id_query)
+            target_commit = self.get_commit_by_id(self._head_commit_id) if self._head_commit_id else None
+            return ok, target_commit, msg
+
         target_commit = self.get_commit_by_id(commit_id_query)
         if target_commit is None:
-            return False, None, f"Commit '{commit_id_query}' not found in commit store."
+            return False, None, f"Commit or branch '{commit_id_query}' not found in commit store."
 
         payload = self.cas_storage.retrieve_payload(target_commit.blob_hash)
         if payload is None:

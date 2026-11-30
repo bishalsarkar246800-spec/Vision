@@ -113,7 +113,8 @@ class VisionBridge:
                 "date": c.timestamp,
                 "size": c.byte_size,
                 "is_dedup": c.is_deduplicated,
-                "seq": c.seq_num
+                "seq": c.seq_num,
+                "branch": getattr(c, 'branch_name', 'main')
             })
 
         # CAS Telemetry & Hash Table Buckets
@@ -137,11 +138,21 @@ class VisionBridge:
                 "nodes": nodes
             })
 
+        # Active Branches List
+        branches_list = []
+        for b in self.engine.list_branches():
+            branches_list.append({
+                "name": b[0],
+                "head": b[1],
+                "active": b[2]
+            })
+
         return {
             "buffer": self.engine.working_buffer,
             "diff": self.get_diff_text(),
             "head": self.engine.head_commit_id,
             "branch": self.engine.branch,
+            "branches": branches_list,
             "undoStack": undo_list,
             "redoStack": redo_list,
             "stagingQueue": staging_list,
@@ -215,6 +226,30 @@ class VisionBridge:
             "state": self.get_state()
         }
 
+    def create_branch(self, name: str):
+        ok, msg = self.engine.create_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
+    def checkout_branch(self, name: str):
+        ok, msg = self.engine.checkout_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
+    def delete_branch(self, name: str):
+        ok, msg = self.engine.delete_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
     def run_demo(self):
         from version_engine import run_demo_simulation
         # Create fresh demo run
@@ -236,8 +271,32 @@ class VisionBridge:
         args = parts[1].strip() if len(parts) > 1 else ""
 
         if cmd == "help":
-            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, log, checkout <hash>, diff, clear, reset, status"
+            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, log, diff, clear, reset, status"
             return {"ok": True, "output": out, "state": self.get_state()}
+
+        elif cmd == "branch" or cmd == "branches":
+            if not args:
+                # List branches
+                lines = []
+                for b in self.engine.list_branches():
+                    prefix = "* " if b[2] else "  "
+                    head_str = f"({b[1][:8]})" if b[1] else "(ROOT)"
+                    lines.append(f"{prefix}{b[0]:<16} {head_str}")
+                return {"ok": True, "output": "\n".join(lines), "state": self.get_state()}
+            elif args.startswith("-d "):
+                target = args[3:].strip()
+                ok, msg = self.engine.delete_branch(target)
+                return {"ok": ok, "output": msg, "state": self.get_state()}
+            elif args.startswith("-b "):
+                target = args[3:].strip()
+                ok, msg = self.engine.create_branch(target)
+                if ok:
+                    self.engine.checkout_branch(target)
+                    msg = f"Created and switched to branch '{target}'."
+                return {"ok": ok, "output": msg, "state": self.get_state()}
+            else:
+                ok, msg = self.engine.create_branch(args)
+                return {"ok": ok, "output": msg, "state": self.get_state()}
 
         elif cmd == "write":
             if not args:
