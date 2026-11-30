@@ -10,7 +10,13 @@
 
 import sys
 import os
+import json
+import urllib.request
+import webbrowser
 import webview
+
+APP_VERSION = "1.1.0"
+GITHUB_REPO = "bishalsarkar246800-spec/Vision"
 
 # Add current folder to path
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -287,8 +293,70 @@ class VisionBridge:
             out = f"Branch: {self.engine.branch} | HEAD: {head} | Staged: {staged} | Buffer: {len(self.engine.working_buffer)} B"
             return {"ok": True, "output": out, "state": self.get_state()}
 
+        elif cmd == "update" or cmd == "check-update":
+            upd = self.check_update()
+            if upd.get("has_update"):
+                return {"ok": True, "output": f"Update available: v{upd['latest']}! Visit: {upd['release_url']}", "state": self.get_state()}
+            return {"ok": True, "output": f"Vision is up to date (v{APP_VERSION}).", "state": self.get_state()}
+
         else:
             return {"ok": False, "output": f"Unknown command: '{cmd}'. Type 'help' for commands.", "state": self.get_state()}
+
+    def check_update(self):
+        """
+        Queries the GitHub Releases API to detect if a newer version is available.
+        Returns a dictionary with update details.
+        """
+        try:
+            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "Vision-Desktop-App",
+                "Accept": "application/vnd.github.v3+json"
+            })
+            with urllib.request.urlopen(req, timeout=3.5) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    tag = data.get("tag_name", "").lstrip("v")
+                    # Compare version components
+                    latest_parts = [int(p) for p in tag.split(".") if p.isdigit()]
+                    curr_parts = [int(p) for p in APP_VERSION.split(".") if p.isdigit()]
+                    has_newer = latest_parts > curr_parts
+
+                    # Find platform asset download links
+                    dmg_url = None
+                    win_url = None
+                    for asset in data.get("assets", []):
+                        name = asset.get("name", "").lower()
+                        if name.endswith(".dmg"):
+                            dmg_url = asset.get("browser_download_url")
+                        elif name.endswith(".zip") and "win" in name:
+                            win_url = asset.get("browser_download_url")
+
+                    return {
+                        "has_update": has_newer,
+                        "current_version": APP_VERSION,
+                        "latest_version": tag,
+                        "release_title": data.get("name", f"Vision v{tag}"),
+                        "release_url": data.get("html_url"),
+                        "release_notes": data.get("body", "")[:300],
+                        "mac_download_url": dmg_url,
+                        "win_download_url": win_url
+                    }
+        except Exception:
+            pass
+
+        return {
+            "has_update": False,
+            "current_version": APP_VERSION,
+            "latest_version": APP_VERSION
+        }
+
+    def open_external_url(self, url: str):
+        """Opens URL in user's default browser."""
+        if url and (url.startswith("http://") or url.startswith("https://")):
+            webbrowser.open(url)
+            return {"ok": True}
+        return {"ok": False}
 
 
 def get_html_path():
