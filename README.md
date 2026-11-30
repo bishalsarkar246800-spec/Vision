@@ -15,6 +15,7 @@
 [![Zero Built-in Collections](https://img.shields.io/badge/Dependencies-Zero%20Builtin%20Dict%2FSet-10B981?style=flat)](#)
 [![Tests](https://img.shields.io/badge/Unit%20Tests-17%20Passed%20(100%25)-06B6D4?style=flat)](#)
 [![License](https://img.shields.io/badge/License-MIT-F59E0B?style=flat)](#)
+[![Download Vision.dmg](https://img.shields.io/badge/Download-macOS%20Installer%20(.dmg)-000000?style=flat&logo=apple&logoColor=white)](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-Installer.dmg)
 
 </div>
 
@@ -76,6 +77,21 @@
 | **Checkout Time Travel** | CAS Node Retrieval | $O(1)$ | $O(K)$ | $O(N)$ |
 
 *(Where $N$ is text size in bytes, $D$ is delimiter nesting depth, and $K$ is maximum hash bucket collision chain length with $K \approx 1$.)*
+
+---
+
+---
+
+## 📥 Direct Download (macOS Desktop App)
+
+You can download and run Vision directly on macOS without installing any dependencies:
+
+| Download Asset | Format | Instructions |
+| :--- | :---: | :--- |
+| [**Vision-macOS-Installer.dmg**](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-Installer.dmg) | `.dmg` (17 MB) | Open disk image and drag **Vision** into `/Applications`. |
+| [**Vision-macOS-v1.1.0.zip**](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-v1.1.0.zip) | `.zip` (17 MB) | Unzip and double-click `Vision.app` to launch directly. |
+
+*(All standalone releases and checksums are available on the [GitHub Releases Page](https://github.com/bishalsarkar246800-spec/Vision/releases)).*
 
 ---
 
