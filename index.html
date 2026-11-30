@@ -48,6 +48,133 @@
       --accent-orange: #FEF08A;
     }
 
+    /* ===== DARK MODE ===== */
+    body[data-mode="dark"] {
+      --bg-canvas: #0D1117;
+      --bg-card: #161B22;
+      --border-color: #30363D;
+      --shadow-card: 4px 4px 0px #000000;
+      --shadow-btn: 3px 3px 0px #000000;
+      --shadow-sm: 2px 2px 0px #000000;
+      --text-main: #E6EDF3;
+      --text-muted: #8B949E;
+      --accent-editor-bg: #0D1117;
+      background-color: #0D1117;
+      background-image: radial-gradient(#1f2937 1.2px, transparent 1.2px);
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .header-bar {
+      background: #161B22;
+    }
+    body[data-mode="dark"] .card {
+      background: #161B22;
+    }
+    body[data-mode="dark"] .card-header {
+      background: #1C2128 !important;
+    }
+    body[data-mode="dark"] .theme-group {
+      background: #21262D;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .theme-btn.active {
+      background: #30363D;
+      border-color: #58A6FF;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .theme-btn {
+      color: #8B949E;
+    }
+    body[data-mode="dark"] .stack-box {
+      background: #21262D;
+    }
+    body[data-mode="dark"] .stack-header {
+      background: #1C2128;
+      border-color: #30363D;
+      color: #8B949E;
+    }
+    body[data-mode="dark"] .stack-node {
+      background: #0D1117;
+      border-color: #30363D;
+      box-shadow: 1px 1px 0 #000;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .buckets-list {
+      background: #21262D;
+    }
+    body[data-mode="dark"] .bucket-row {
+      background: #161B22;
+      border-color: #30363D;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .bucket-label {
+      color: #58A6FF;
+    }
+    body[data-mode="dark"] .telemetry-strip {
+      background: #21262D;
+      border-color: #30363D;
+      color: #8B949E;
+    }
+    body[data-mode="dark"] .commit-item {
+      background: #21262D;
+      border-color: #30363D;
+      box-shadow: 2px 2px 0 #000;
+    }
+    body[data-mode="dark"] .line-numbers {
+      background: #161B22;
+      border-color: #30363D;
+      color: #484F58;
+    }
+    body[data-mode="dark"] .code-textarea {
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .preset-pill {
+      background: #21262D;
+      border-color: #30363D;
+      color: #8B949E;
+    }
+    body[data-mode="dark"] .preset-pill:hover {
+      background: #30363D;
+    }
+    body[data-mode="dark"] .btn-gray {
+      background: #21262D;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .demo-btn {
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .update-banner-bar {
+      background: #21262D;
+      color: #E6EDF3;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .status-banner {
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .neo-btn {
+      border-color: #30363D;
+      box-shadow: 2px 2px 0 #000;
+    }
+    /* Dark mode toggle button */
+    .dark-mode-toggle {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2px solid var(--border-color);
+      background: var(--bg-card);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.15s, box-shadow 0.15s;
+      flex-shrink: 0;
+    }
+    .dark-mode-toggle:active {
+      transform: translate(2px, 2px);
+      box-shadow: 0 0 0 #000;
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
@@ -770,6 +897,7 @@
         <button class="theme-btn" onclick="setTheme('green-yellow', this)">Green / Yellow</button>
         <button class="theme-btn" onclick="setTheme('blue-pink', this)">Blue / Pink</button>
       </div>
+      <button class="dark-mode-toggle" id="darkModeBtn" onclick="toggleDarkMode()" title="Toggle Dark Mode">🌙</button>
       <button class="demo-btn" onclick="triggerDemo()">
         <span>▶</span> Run Demo / Walkthrough
       </button>
@@ -943,6 +1071,37 @@
   </main>
 
   <script>
+    // =========================================================================
+    // DARK MODE
+    // =========================================================================
+    function toggleDarkMode() {
+      const body = document.body;
+      const btn = document.getElementById('darkModeBtn');
+      const isDark = body.getAttribute('data-mode') === 'dark';
+      if (isDark) {
+        body.removeAttribute('data-mode');
+        btn.textContent = '🌙';
+        btn.title = 'Switch to Dark Mode';
+        localStorage.setItem('vision-dark-mode', 'light');
+      } else {
+        body.setAttribute('data-mode', 'dark');
+        btn.textContent = '☀️';
+        btn.title = 'Switch to Light Mode';
+        localStorage.setItem('vision-dark-mode', 'dark');
+      }
+    }
+    // Restore dark mode preference on load
+    (function() {
+      const pref = localStorage.getItem('vision-dark-mode');
+      if (pref === 'dark') {
+        document.body.setAttribute('data-mode', 'dark');
+        document.addEventListener('DOMContentLoaded', () => {
+          const btn = document.getElementById('darkModeBtn');
+          if (btn) { btn.textContent = '☀️'; btn.title = 'Switch to Light Mode'; }
+        });
+      }
+    })();
+
     // =========================================================================
     // STATE & PYWEBVIEW BRIDGE
     // =========================================================================
