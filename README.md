@@ -16,6 +16,7 @@
 [![Tests](https://img.shields.io/badge/Unit%20Tests-17%20Passed%20(100%25)-06B6D4?style=flat)](#)
 [![License](https://img.shields.io/badge/License-MIT-F59E0B?style=flat)](#)
 [![Download Vision.dmg](https://img.shields.io/badge/Download-macOS%20Installer%20(.dmg)-000000?style=flat&logo=apple&logoColor=white)](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-Installer.dmg)
+[![Download Windows .exe](https://img.shields.io/badge/Download-Windows%20Build%20(.zip)-0078D6?style=flat&logo=windows&logoColor=white)](https://github.com/bishalsarkar246800-spec/Vision/actions/workflows/build-windows.yml)
 
 </div>
 
@@ -90,6 +91,7 @@ You can download and run Vision directly on macOS without installing any depende
 | :--- | :---: | :--- |
 | [**Vision-macOS-Installer.dmg**](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-Installer.dmg) | `.dmg` (17 MB) | Open disk image and drag **Vision** into `/Applications`. |
 | [**Vision-macOS-v1.1.0.zip**](https://github.com/bishalsarkar246800-spec/Vision/releases/download/v1.1.0/Vision-macOS-v1.1.0.zip) | `.zip` (17 MB) | Unzip and double-click `Vision.app` to launch directly. |
+| [**Vision-Windows-x64.zip**](https://github.com/bishalsarkar246800-spec/Vision/actions/workflows/build-windows.yml) | `.zip` / `.exe` | Windows 64-bit standalone executable. Unzip and run `Vision.exe`. |
 
 *(All standalone releases and checksums are available on the [GitHub Releases Page](https://github.com/bishalsarkar246800-spec/Vision/releases)).*
 

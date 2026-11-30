@@ -1,0 +1,53 @@
+name: Build Windows Executable (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pywebview pyinstaller
+
+      - name: Run test suite
+        working-directory: SourceCode_Vision
+        run: |
+          python -m unittest test_engine.py -v
+
+      - name: Build Windows .exe with PyInstaller
+        working-directory: SourceCode_Vision
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name "Vision" --icon="assets/app_icon.ico" --add-data "index.html;." --add-data "assets;assets" gui_app.py
+          cd dist
+          tar -a -c -f Vision-Windows-x64.zip Vision
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vision-Windows-x64
+          path: SourceCode_Vision/dist/Vision-Windows-x64.zip
+
+      - name: Release to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SourceCode_Vision/dist/Vision-Windows-x64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
