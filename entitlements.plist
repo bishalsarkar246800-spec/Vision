@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Mandatory for Mac App Store -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    
+    <!-- Required to query GitHub API for in-app updates and Webview network access -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    
+    <!-- Allows user to select files via Open/Save dialogs if disk persistence is added -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    
+    <!-- Inherit sandbox permissions for embedded webview helper processes -->
+    <key>com.apple.security.inherit</key>
+    <true/>
+</dict>
+</plist>
