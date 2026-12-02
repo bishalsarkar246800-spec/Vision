@@ -299,6 +299,102 @@ class TestCheckoutAndHistory(unittest.TestCase):
         self.assertEqual(engine.working_buffer, "State 2: Beta Features")
 
 
+class TestBranchingSystem(unittest.TestCase):
+    """Rigorous verification of the Git Branching System."""
+
+    def test_branch_creation_and_listing(self):
+        engine = VersionControlEngine()
+        self.assertEqual(engine.branch, "main")
+
+        # Initial branches list
+        branches = engine.list_branches()
+        self.assertEqual(len(branches), 1)
+        self.assertEqual(branches[0][0], "main")
+        self.assertTrue(branches[0][2])  # is_active
+
+        # Create new branch
+        ok, msg = engine.create_branch("feature-calc")
+        self.assertTrue(ok)
+        self.assertEqual(engine.branch, "main")  # Still on main
+
+        branches = engine.list_branches()
+        self.assertEqual(len(branches), 2)
+        names = [b[0] for b in branches]
+        self.assertIn("feature-calc", names)
+
+        # Duplicate branch rejection
+        ok_dup, err_msg = engine.create_branch("feature-calc")
+        self.assertFalse(ok_dup)
+
+        # Invalid characters rejection
+        ok_inv, _ = engine.create_branch("invalid branch name!")
+        self.assertFalse(ok_inv)
+
+    def test_branch_switch_and_isolated_commits(self):
+        engine = VersionControlEngine()
+
+        # Commit 1 on main
+        engine.write_replace("Main line codebase v1")
+        engine.stage()
+        ok, c1, _ = engine.commit("Initial commit on main")
+        self.assertTrue(ok)
+        self.assertEqual(c1.branch_name, "main")
+
+        # Create and checkout 'feature-matrix'
+        ok, _ = engine.create_branch("feature-matrix")
+        self.assertTrue(ok)
+        ok, _ = engine.checkout_branch("feature-matrix")
+        self.assertTrue(ok)
+        self.assertEqual(engine.branch, "feature-matrix")
+
+        # Commit 2 on feature-matrix
+        engine.write_append("\ndef matrix_multiply(a, b):\n    return a * b")
+        engine.stage()
+        ok, c2, _ = engine.commit("Add matrix multiply on feature branch")
+        self.assertTrue(ok)
+        self.assertEqual(c2.branch_name, "feature-matrix")
+        self.assertEqual(c2.parent_id, c1.commit_id)
+        self.assertIn("matrix_multiply", engine.working_buffer)
+
+        # Switch back to main via checkout("main")
+        ok, _, _ = engine.checkout("main")
+        self.assertTrue(ok)
+        self.assertEqual(engine.branch, "main")
+        # Buffer must have restored to Commit 1 snapshot!
+        self.assertEqual(engine.working_buffer, "Main line codebase v1")
+        self.assertEqual(engine.head_commit_id, c1.commit_id)
+
+        # Commit 3 on main (divergent DAG path)
+        engine.write_append("\ndef scalar_add(x, y):\n    return x + y")
+        engine.stage()
+        ok, c3, _ = engine.commit("Add scalar add on main branch")
+        self.assertTrue(ok)
+        self.assertEqual(c3.branch_name, "main")
+        self.assertEqual(c3.parent_id, c1.commit_id)
+
+        # Switch back to feature-matrix
+        ok, _, _ = engine.checkout("feature-matrix")
+        self.assertTrue(ok)
+        self.assertEqual(engine.branch, "feature-matrix")
+        self.assertIn("matrix_multiply", engine.working_buffer)
+        self.assertEqual(engine.head_commit_id, c2.commit_id)
+
+    def test_branch_deletion_rules(self):
+        engine = VersionControlEngine()
+        engine.create_branch("temp-experiment")
+
+        # Cannot delete active branch
+        ok, err = engine.delete_branch("main")
+        self.assertFalse(ok)
+        self.assertIn("Cannot delete the currently checked out branch", err)
+
+        # Can delete inactive branch
+        ok, msg = engine.delete_branch("temp-experiment")
+        self.assertTrue(ok)
+        names = [b[0] for b in engine.list_branches()]
+        self.assertNotIn("temp-experiment", names)
+
+
 if __name__ == "__main__":
     unittest.main()
 
