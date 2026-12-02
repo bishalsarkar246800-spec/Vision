@@ -11,7 +11,9 @@
 import sys
 import os
 import json
+import re
 import shutil
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -20,8 +22,37 @@ import webbrowser
 import zipfile
 import webview
 
+try:
+    import certifi  # Ensures PyInstaller bundles CA certs for HTTPS inside frozen apps
+except ImportError:
+    certifi = None
+
 APP_VERSION = "1.2.0"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    """Returns an SSL context backed by bundled certifi or macOS system certs."""
+    if certifi is not None:
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            return ssl.create_default_context(cafile=ca_path)
+    if os.path.exists("/etc/ssl/cert.pem"):
+        return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+    return ssl.create_default_context()
+
+
+def _parse_version_tuple(version_str: str):
+    """Parses 'v1.2.0-beta' -> (1, 2, 0) for accurate version comparison."""
+    cleaned = (version_str or "").strip().lstrip("vV")
+    parts = []
+    for seg in cleaned.split("."):
+        m = re.match(r"(\d+)", seg)
+        if m:
+            parts.append(int(m.group(1)))
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
 
 # Add current folder to path
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -395,25 +426,95 @@ class VisionBridge:
             return os.path.dirname(exe_path)
         return None
 
+    @staticmethod
+    def _probe_url_exists(url: str) -> bool:
+        """Checks via HEAD whether a GitHub release asset URL exists."""
+        try:
+            req = urllib.request.Request(
+                url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
+            )
+            with urllib.request.urlopen(req, timeout=3.5, context=_get_ssl_context()) as resp:
+                return 200 <= resp.status < 400
+        except Exception:
+            return False
+
+    def _build_update_payload(self, tag: str, release_title: str, release_url: str,
+                              release_notes: str, mac_zip_url, dmg_url, win_url, source: str):
+        has_newer = _parse_version_tuple(tag) > _parse_version_tuple(APP_VERSION)
+        bundle_path = self._get_current_bundle_path()
+        direct_zip_url = mac_zip_url if sys.platform == 'darwin' else (win_url if sys.platform.startswith('win') else None)
+        return {
+            "ok": True,
+            "source": source,
+            "has_update": has_newer,
+            "current_version": APP_VERSION,
+            "latest_version": tag,
+            "release_title": release_title,
+            "release_url": release_url,
+            "release_notes": release_notes,
+            "mac_zip_url": mac_zip_url,
+            "mac_download_url": dmg_url,
+            "win_download_url": win_url,
+            "direct_zip_url": direct_zip_url,
+            "can_self_update": bool(bundle_path and direct_zip_url),
+            "platform": sys.platform,
+        }
+
+    def _check_update_via_web_redirect(self):
+        """
+        Rate-limit-free fallback: resolves github.com/<repo>/releases/latest redirect
+        to /releases/tag/vX.Y.Z without consuming the 60/hr unauthenticated API quota.
+        """
+        web_latest_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+        req = urllib.request.Request(
+            web_latest_url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
+        )
+        with urllib.request.urlopen(req, timeout=5.0, context=_get_ssl_context()) as resp:
+            final_url = resp.geturl()
+        m = re.search(r"/releases/tag/v?([^/?#]+)", final_url)
+        if not m:
+            raise RuntimeError(f"Could not parse release tag from redirect: {final_url}")
+
+        raw_tag = m.group(1)
+        tag = raw_tag.lstrip("vV")
+        base_dl = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag}"
+
+        mac_zip_candidate = f"{base_dl}/Vision-macOS-v{tag}.zip"
+        dmg_candidate = f"{base_dl}/Vision-macOS-Installer.dmg"
+        win_candidate = f"{base_dl}/Vision-Windows-x64.zip"
+
+        mac_zip_url = mac_zip_candidate if self._probe_url_exists(mac_zip_candidate) else None
+        dmg_url = dmg_candidate if self._probe_url_exists(dmg_candidate) else None
+        win_url = win_candidate if self._probe_url_exists(win_candidate) else None
+
+        return self._build_update_payload(
+            tag=tag,
+            release_title=f"Vision v{tag}",
+            release_url=final_url,
+            release_notes="",
+            mac_zip_url=mac_zip_url,
+            dmg_url=dmg_url,
+            win_url=win_url,
+            source="web-redirect",
+        )
+
     def check_update(self):
         """
-        Queries the GitHub Releases API to detect if a newer version is available.
-        Returns a dictionary with update details and direct installer asset URLs.
+        Queries GitHub Releases API (with automatic rate-limit-free web redirect fallback)
+        to detect if a newer version is available.
         """
+        override_url = os.environ.get("VISION_UPDATE_API_URL", "").strip()
+        api_error = None
         try:
-            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            url = override_url or f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
             req = urllib.request.Request(url, headers={
                 "User-Agent": "Vision-Desktop-App",
                 "Accept": "application/vnd.github.v3+json"
             })
-            with urllib.request.urlopen(req, timeout=4.5) as resp:
+            with urllib.request.urlopen(req, timeout=4.5, context=_get_ssl_context()) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode('utf-8'))
-                    tag = data.get("tag_name", "").lstrip("v")
-                    latest_parts = [int(p) for p in tag.split(".") if p.isdigit()]
-                    curr_parts = [int(p) for p in APP_VERSION.split(".") if p.isdigit()]
-                    has_newer = latest_parts > curr_parts
-
+                    tag = data.get("tag_name", "").lstrip("vV")
                     mac_zip_url = None
                     dmg_url = None
                     win_url = None
@@ -427,39 +528,31 @@ class VisionBridge:
                         elif name.endswith(".zip") and "win" in name:
                             win_url = dl_url
 
-                    bundle_path = self._get_current_bundle_path()
-                    direct_zip_url = mac_zip_url if sys.platform == 'darwin' else (win_url if sys.platform.startswith('win') else None)
-                    can_self_update = bool(bundle_path and direct_zip_url)
-
-                    return {
-                        "ok": True,
-                        "has_update": has_newer,
-                        "current_version": APP_VERSION,
-                        "latest_version": tag,
-                        "release_title": data.get("name", f"Vision v{tag}"),
-                        "release_url": data.get("html_url"),
-                        "release_notes": data.get("body", "")[:300],
-                        "mac_zip_url": mac_zip_url,
-                        "mac_download_url": dmg_url,
-                        "win_download_url": win_url,
-                        "direct_zip_url": direct_zip_url,
-                        "can_self_update": can_self_update,
-                        "platform": sys.platform,
-                    }
+                    return self._build_update_payload(
+                        tag=tag,
+                        release_title=data.get("name", f"Vision v{tag}"),
+                        release_url=data.get("html_url"),
+                        release_notes=data.get("body", "")[:300],
+                        mac_zip_url=mac_zip_url,
+                        dmg_url=dmg_url,
+                        win_url=win_url,
+                        source="github-api",
+                    )
         except Exception as exc:
-            return {
-                "ok": False,
-                "has_update": False,
-                "current_version": APP_VERSION,
-                "latest_version": APP_VERSION,
-                "error": str(exc)
-            }
+            api_error = str(exc)
+
+        if not override_url:
+            try:
+                return self._check_update_via_web_redirect()
+            except Exception as web_exc:
+                api_error = f"{api_error}; web fallback: {web_exc}"
 
         return {
             "ok": False,
             "has_update": False,
             "current_version": APP_VERSION,
-            "latest_version": APP_VERSION
+            "latest_version": APP_VERSION,
+            "error": api_error or "Unknown update check failure"
         }
 
     def _set_update_state(self, **kwargs):
@@ -481,7 +574,10 @@ class VisionBridge:
         """
         Downloads and stages the update archive in the background (VS Code / Antigravity style).
         """
-        if not download_url or not download_url.startswith("https://"):
+        local_test_allowed = bool(os.environ.get("VISION_UPDATE_API_URL")) and (
+            download_url.startswith("http://127.0.0.1:") or download_url.startswith("http://localhost:")
+        )
+        if not download_url or not (download_url.startswith("https://") or local_test_allowed):
             return {"ok": False, "message": "Invalid update download URL."}
 
         bundle_path = self._get_current_bundle_path()
@@ -512,7 +608,7 @@ class VisionBridge:
                 os.makedirs(extract_dir, exist_ok=True)
 
                 req = urllib.request.Request(download_url, headers={"User-Agent": "Vision-Desktop-App"})
-                with urllib.request.urlopen(req, timeout=30) as resp:
+                with urllib.request.urlopen(req, timeout=30, context=_get_ssl_context()) as resp:
                     total_size = int(resp.headers.get("Content-Length") or 0)
                     downloaded = 0
                     with open(archive_path, "wb") as out_f:
@@ -708,6 +804,16 @@ def set_macos_dock_icon():
 
 
 def main():
+    if "--version" in sys.argv:
+        print(APP_VERSION)
+        return
+    if "--check-update" in sys.argv:
+        bridge = VisionBridge()
+        res = bridge.check_update()
+        res["bundlePath"] = bridge._get_current_bundle_path()
+        print(json.dumps(res, indent=2))
+        return
+
     set_macos_dock_icon()
     bridge = VisionBridge()
     html_file = get_html_path()

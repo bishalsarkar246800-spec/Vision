@@ -901,15 +901,17 @@
     /* Auto-Update Banner & Modal */
     .update-banner-bar {
       display: none;
+      flex-shrink: 0;
       background: #FEF08A;
       color: #000000;
-      border-bottom: 2px solid #000000;
-      padding: 6px 16px;
+      border: 2px solid #000000;
+      border-radius: var(--radius-card);
+      padding: 7px 14px;
       font-size: 11px;
       font-weight: 700;
       align-items: center;
       justify-content: space-between;
-      box-shadow: 0 2px 0 #000000;
+      box-shadow: var(--shadow-card);
       z-index: 1000;
     }
     .update-banner-bar.show {
@@ -922,6 +924,7 @@
     }
     .update-btn-action {
       background: #A7F3D0;
+      color: #000000;
       border: 2px solid #000;
       border-radius: 6px;
       padding: 3px 10px;
@@ -941,6 +944,7 @@
     .update-close-btn {
       background: transparent;
       border: none;
+      color: inherit;
       font-size: 14px;
       cursor: pointer;
       font-weight: 900;
@@ -1683,23 +1687,47 @@
       if (manual && verBtn) verBtn.textContent = 'Checking...';
 
       window.pywebview.api.check_update().then(info => {
-        if (verBtn && info && info.current_version) {
-          verBtn.textContent = `v${info.current_version} ↻`;
-        }
         if (info && info.has_update) {
           latestUpdateInfo = info;
-          updateMode = 'available';
+          if (updateMode === 'idle') updateMode = 'available';
           const banner = document.getElementById('updateBanner');
           const bannerText = document.getElementById('updateBannerText');
           const btn = document.getElementById('updateDownloadBtn');
-          bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${info.latest_version}</span> is ready.`;
-          btn.disabled = false;
-          btn.innerText = info.can_self_update ? '⚡ Download & Update' : '🌐 Get Update';
-          document.getElementById('updateProgressWrap').classList.remove('show');
+          if (verBtn) {
+            verBtn.style.background = '#4ADE80';
+            verBtn.style.color = '#000';
+            verBtn.textContent = `🚀 v${info.latest_version} Ready!`;
+          }
+          if (updateMode === 'available') {
+            bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${info.latest_version}</span> is ready.`;
+            btn.disabled = false;
+            btn.innerText = info.can_self_update ? '⚡ Download & Update' : '🌐 Get Update';
+            document.getElementById('updateProgressWrap').classList.remove('show');
+          }
           banner.classList.add('show');
           logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
-        } else if (manual) {
-          logTerminal(`[UPDATE] You are running the latest version (v${info ? info.current_version : '1.2.0'}).`, 'green');
+        } else if (info && info.ok) {
+          const curVer = info.current_version || '1.2.0';
+          if (manual && verBtn) {
+            verBtn.textContent = `✓ Up to date (v${curVer})`;
+            logTerminal(`[UPDATE] You are running the latest version (v${curVer}).`, 'green');
+            setTimeout(() => {
+              if (updateMode === 'idle') verBtn.textContent = `v${curVer} ↻`;
+            }, 2500);
+          } else if (verBtn) {
+            verBtn.textContent = `v${curVer} ↻`;
+          }
+        } else {
+          const curVer = (info && info.current_version) ? info.current_version : '1.2.0';
+          if (manual && verBtn) {
+            verBtn.textContent = '⚠ Offline / Retry ↻';
+            logTerminal(`[UPDATE] Could not reach GitHub: ${info && info.error ? info.error : 'Network unavailable'}`, 'yellow');
+            setTimeout(() => {
+              if (updateMode === 'idle') verBtn.textContent = `v${curVer} ↻`;
+            }, 3000);
+          } else if (verBtn) {
+            verBtn.textContent = `v${curVer} ↻`;
+          }
         }
       }).catch(() => {
         if (manual && verBtn) verBtn.textContent = 'Check Failed ↻';
