@@ -1008,6 +1008,247 @@
       color: #111827;
       border-color: #30363D;
     }
+
+    /* ===== GITHUB WORKSPACE SIDEBAR & HEADER PILL ===== */
+    .gh-header-pill {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-pill);
+      box-shadow: 1.5px 1.5px 0px #000;
+      background: #F3F4F6;
+      color: #111827;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: transform 0.1s;
+    }
+    .gh-header-pill.connected {
+      background: var(--accent-green);
+    }
+    .gh-header-pill:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    .gh-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #16A34A;
+      border: 1px solid #000;
+      flex-shrink: 0;
+    }
+
+    .gh-sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.35);
+      z-index: 1100;
+    }
+    .gh-sidebar-backdrop.open {
+      display: block;
+    }
+    .gh-sidebar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      bottom: 12px;
+      width: 340px;
+      background: var(--bg-card);
+      border: 2px solid var(--border-color);
+      box-shadow: 6px 6px 0px #000;
+      border-radius: var(--radius-card);
+      z-index: 1200;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateX(-380px);
+      transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .gh-sidebar.open {
+      transform: translateX(0);
+    }
+    .gh-sidebar-header {
+      padding: 10px 12px;
+      border-bottom: 2px solid var(--border-color);
+      background: var(--accent-primary);
+      color: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
+    .gh-sidebar-body {
+      padding: 10px;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .gh-section-card {
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-inner);
+      background: var(--bg-canvas);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .gh-section-title {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .gh-input {
+      width: 100%;
+      padding: 6px 8px;
+      font-size: 11px;
+      border: 1.5px solid var(--border-color);
+      border-radius: 6px;
+      background: var(--bg-card);
+      color: var(--text-main);
+      outline: none;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+    }
+    .gh-mini-btn {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: 5px;
+      box-shadow: 1px 1px 0 #000;
+      cursor: pointer;
+      background: var(--accent-secondary);
+      color: #111827;
+    }
+    .gh-mini-btn:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    .gh-list {
+      max-height: 185px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .gh-list-item {
+      padding: 5px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: 6px;
+      background: var(--bg-card);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      transition: background 0.1s;
+    }
+    .gh-list-item:hover {
+      background: var(--accent-primary);
+      color: #111827;
+    }
+    .gh-list-item.active {
+      background: var(--accent-green);
+      color: #111827;
+      box-shadow: 2px 2px 0 #000;
+    }
+    .gh-list-meta {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border: 1px solid #000;
+      border-radius: 4px;
+      background: #FFF;
+      color: #111827;
+      flex-shrink: 0;
+    }
+    .gh-user-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: 8px;
+      background: var(--accent-blue);
+      color: #111827;
+    }
+    .gh-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 1.5px solid #000;
+      object-fit: cover;
+    }
+    .commit-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .commit-tab-btn {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-pill);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+    .commit-tab-btn.active {
+      background: var(--accent-primary);
+      color: #111827;
+      box-shadow: 1px 1px 0 #000;
+    }
+    body[data-mode="dark"] .gh-sidebar {
+      background: #161B22;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .gh-section-card {
+      background: #0D1117;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .gh-input {
+      background: #161B22;
+      border-color: #30363D;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .gh-list-item {
+      background: #161B22;
+      border-color: #30363D;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .gh-list-item.active,
+    body[data-mode="dark"] .gh-list-item:hover {
+      color: #111827;
+    }
+    body[data-mode="dark"] .gh-header-pill {
+      background: #21262D;
+      border-color: #30363D;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .gh-header-pill.connected {
+      background: var(--accent-green);
+      color: #111827;
+    }
   </style>
 </head>
 <body data-theme="yellow-purple">
@@ -1027,12 +1268,99 @@
     </div>
   </div>
 
+  <!-- SLIDE-OUT GITHUB WORKSPACE SIDEBAR -->
+  <div id="ghSidebarBackdrop" class="gh-sidebar-backdrop" onclick="toggleGhSidebar(false)"></div>
+  <aside id="ghSidebar" class="gh-sidebar" aria-hidden="true">
+    <div class="gh-sidebar-header">
+      <span>🐙 GitHub Live Workspace</span>
+      <button class="update-close-btn" onclick="toggleGhSidebar(false)" title="Close Sidebar">✕</button>
+    </div>
+    <div class="gh-sidebar-body">
+      <!-- Auth Box (Shown when not logged in) -->
+      <div id="ghAuthCard" class="gh-section-card">
+        <div class="gh-section-title">Connect Your GitHub Account</div>
+        <div style="font-size: 10.5px; color: var(--text-muted); line-height: 1.4;">
+          Link your account to create repos, switch repos, push branches, and commit straight to GitHub.
+        </div>
+        <button id="ghCliLoginBtn" class="neo-btn btn-green" onclick="ghLoginCli()">⚡ 1-Click Connect via GitHub CLI</button>
+        <div style="text-align: center; font-size: 9.5px; font-weight: 800; color: var(--text-muted); margin: 2px 0;">— OR PERSONAL ACCESS TOKEN —</div>
+        <input type="password" id="ghTokenInput" class="gh-input" placeholder="Paste token (ghp_... or github_pat_...)" autocomplete="off">
+        <div style="display: flex; gap: 6px;">
+          <button class="neo-btn btn-yellow" style="flex: 1;" onclick="ghLoginToken()">Connect Account</button>
+          <button class="neo-btn btn-blue" style="padding: 6px 8px;" onclick="ghOpenTokenHelp()" title="Generate a GitHub token with repo permission">🔑 Get Token</button>
+        </div>
+      </div>
+
+      <!-- Connected Account + Repo Switcher (Shown when logged in) -->
+      <div id="ghWorkspaceBox" style="display: none; flex-direction: column; gap: 10px;">
+        <div class="gh-user-strip">
+          <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+            <img id="ghAvatarImg" class="gh-avatar" src="" alt="avatar">
+            <div style="min-width: 0;">
+              <div id="ghUserLogin" style="font-size: 11.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@user</div>
+              <div style="font-size: 9.5px; font-weight: 700;">Live GitHub Sync</div>
+            </div>
+          </div>
+          <button class="gh-mini-btn" style="background: var(--accent-red);" onclick="ghLogout()">Logout / Demo</button>
+        </div>
+
+        <!-- Auto-Push Option -->
+        <label style="display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; cursor: pointer; padding: 4px 6px; border: 1.5px solid var(--border-color); border-radius: 6px;">
+          <input type="checkbox" id="ghAutoPushCheck" checked onchange="ghToggleAutoPush(this.checked)">
+          <span>☁️ Auto-push commits &amp; branches to GitHub</span>
+        </label>
+
+        <!-- Repositories List + New Repo Creator -->
+        <div class="gh-section-card">
+          <div class="gh-section-title">
+            <span>Repositories</span>
+            <div style="display: flex; gap: 4px;">
+              <button class="gh-mini-btn" style="background: var(--accent-blue);" onclick="ghRefreshRepos()" title="Refresh repos">↻</button>
+              <button class="gh-mini-btn" style="background: var(--accent-primary);" onclick="ghToggleNewRepoForm()">+ New Repo</button>
+            </div>
+          </div>
+
+          <!-- Inline Create Repo Form -->
+          <div id="ghNewRepoForm" style="display: none; flex-direction: column; gap: 5px; padding: 6px; border: 1.5px dashed var(--border-color); border-radius: 6px;">
+            <input type="text" id="ghNewRepoName" class="gh-input" placeholder="repo-name (e.g. vision-demo)">
+            <input type="text" id="ghNewRepoDesc" class="gh-input" placeholder="Description (optional)">
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700;">
+              <input type="checkbox" id="ghNewRepoPrivate">
+              <span>🔒 Private repository</span>
+            </label>
+            <button class="neo-btn btn-green" onclick="ghCreateRepo()">✨ Create Repo on GitHub</button>
+          </div>
+
+          <input type="text" id="ghRepoSearch" class="gh-input" placeholder="Search your repositories..." oninput="filterGhRepos()">
+          <div id="ghRepoList" class="gh-list">
+            <div style="font-size: 10px; color: var(--text-muted); text-align: center; padding: 10px;">Loading repositories...</div>
+          </div>
+        </div>
+
+        <!-- Files in Active Repo -->
+        <div id="ghFilesCard" class="gh-section-card" style="display: none;">
+          <div class="gh-section-title">
+            <span id="ghFilesHeaderTitle">Repo Files</span>
+            <button class="gh-mini-btn" style="background: var(--accent-green);" onclick="ghPromptNewFile()">+ New File</button>
+          </div>
+          <div id="ghFilesList" class="gh-list" style="max-height: 150px;"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
   <!-- TOP HEADER BAR -->
   <header class="header-bar">
     <div class="header-left">
       <div class="brand-icon">⬡</div>
       <div class="brand-title">Vision :: Version Control</div>
-      
+
+      <!-- GitHub Account / Repo Switcher Pill -->
+      <button id="ghHeaderBtn" class="gh-header-pill" onclick="toggleGhSidebar()" title="Connect GitHub, Switch or Create Repositories">
+        <span>🐙</span>
+        <span id="ghHeaderLabel">Connect GitHub</span>
+      </button>
+
       <!-- Branch Selector Group -->
       <div class="branch-selector-group" title="Active Branch">
         <span class="branch-icon">🌿</span>
@@ -1066,9 +1394,9 @@
       <div class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>✏️</span> Active Working Buffer
+            <span>✏️</span> <span id="editorFileTitle">Active Working Buffer</span>
           </div>
-          <span class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
+          <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
         </div>
         <div class="editor-body">
           <div id="statusBanner" class="status-banner">
@@ -1144,7 +1472,11 @@
       <div class="card">
         <div class="card-header">
           <div class="card-title">
-            <span>🕒</span> Commit History (HEAD &rarr; ROOT)
+            <span>🕒</span> Commit History
+            <div id="commitTabsWrap" class="commit-tabs" style="display: none; margin-left: 6px;">
+              <button id="tabLocalCommits" class="commit-tab-btn active" onclick="setCommitTab('local')">DSA</button>
+              <button id="tabRemoteCommits" class="commit-tab-btn" onclick="setCommitTab('remote')">GitHub</button>
+            </div>
           </div>
           <span id="headBadge" class="badge-pill" style="background: var(--accent-secondary);">HEAD: ROOT</span>
         </div>
@@ -1372,32 +1704,62 @@
       const branchSelect = document.getElementById('branchSelect');
       if (branchSelect && state.branches) {
         branchSelect.innerHTML = state.branches.map(b => `
-          <option value="${b.name}" ${b.name === currentBranch ? 'selected' : ''}>${b.name}${b.name === currentBranch ? ' (active)' : ''}</option>
+          <option value="${escapeHtml(b.name)}" ${b.name === currentBranch ? 'selected' : ''}>${escapeHtml(b.name)}${b.name === currentBranch ? ' (active)' : ''}</option>
         `).join('');
       }
+      const gh = state.github || {};
+      const activeRepoName = gh.activeRepo ? gh.activeRepo.full_name : 'vision';
       const termBranch = document.getElementById('terminalBranchLabel');
-      if (termBranch) termBranch.textContent = `vision/${currentBranch}`;
+      if (termBranch) termBranch.textContent = `${activeRepoName}/${currentBranch}`;
       const termPrompt = document.getElementById('terminalPromptLabel');
-      if (termPrompt) termPrompt.innerHTML = `vision/${currentBranch} &gt; $`;
+      if (termPrompt) termPrompt.innerHTML = `${escapeHtml(activeRepoName)}/${escapeHtml(currentBranch)} &gt; $`;
 
-      // Commit List
+      // GitHub Workspace State
+      renderGitHubWorkspace(state);
+
+      // Commit List (DSA Local vs GitHub Remote tab)
+      const commitTabsWrap = document.getElementById('commitTabsWrap');
+      if (commitTabsWrap) {
+        commitTabsWrap.style.display = (gh.connected && gh.activeRepo) ? 'flex' : 'none';
+      }
       const commitList = document.getElementById('commitList');
-      if (!state.commits || state.commits.length === 0) {
+      if (activeCommitTab === 'remote' && gh.connected && gh.activeRepo) {
+        const rCommits = gh.remoteCommits || [];
+        if (rCommits.length === 0) {
+          commitList.innerHTML = `<div style="font-size: 11px; color: var(--text-muted); text-align: center; padding: 20px;">No commits on GitHub branch '${escapeHtml(currentBranch)}' yet.</div>`;
+        } else {
+          commitList.innerHTML = rCommits.map(c => `
+            <div class="commit-item">
+              <div class="commit-left">
+                <span class="commit-hash-pill">${escapeHtml((c.id || '').substring(0, 7))}</span>
+                <div class="commit-details">
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <span class="commit-msg">${escapeHtml(c.message)}</span>
+                    <span class="commit-branch-tag">${escapeHtml(c.branch || currentBranch)}</span>
+                  </div>
+                  <span class="commit-meta">${escapeHtml(c.author)} • GitHub Remote</span>
+                </div>
+              </div>
+              <button class="checkout-btn" onclick="openExternalSafe('${escapeHtml(c.html_url || '')}')">View ↗</button>
+            </div>
+          `).join('');
+        }
+      } else if (!state.commits || state.commits.length === 0) {
         commitList.innerHTML = `<div style="font-size: 11px; color: var(--text-muted); text-align: center; padding: 20px;">No commits recorded yet. Click 'Stage' and then 'Commit'.</div>`;
       } else {
         commitList.innerHTML = state.commits.slice().reverse().map(c => `
           <div class="commit-item">
             <div class="commit-left">
-              <span class="commit-hash-pill">${c.id.substring(0, 8)}</span>
+              <span class="commit-hash-pill">${escapeHtml(c.id.substring(0, 8))}</span>
               <div class="commit-details">
                 <div style="display: flex; align-items: center; gap: 6px;">
-                  <span class="commit-msg">${c.message}</span>
-                  <span class="commit-branch-tag">${c.branch || 'main'}</span>
+                  <span class="commit-msg">${escapeHtml(c.message)}</span>
+                  <span class="commit-branch-tag">${escapeHtml(c.branch || 'main')}</span>
                 </div>
-                <span class="commit-meta">${c.author} • ${c.size}B ${c.is_dedup ? '• <b style="color:#16A34A;">DEDUP</b>' : ''}</span>
+                <span class="commit-meta">${escapeHtml(c.author)} • ${c.size}B ${c.is_dedup ? '• <b style="color:#16A34A;">DEDUP</b>' : ''}</span>
               </div>
             </div>
-            <button class="checkout-btn" onclick="actionCheckout('${c.id}')">Checkout</button>
+            <button class="checkout-btn" onclick="actionCheckout('${escapeHtml(c.id)}')">Checkout</button>
           </div>
         `).join('');
       }
@@ -1482,7 +1844,12 @@
     }
 
     function escapeHtml(text) {
-      return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function logTerminal(text, cls = '') {
@@ -1840,6 +2207,230 @@
       banner.classList.remove('show');
     }
 
+    // =========================================================================
+    // GITHUB WORKSPACE, REPO SWITCHER & LIVE SYNC
+    // =========================================================================
+    let activeCommitTab = 'local'; // 'local' | 'remote'
+
+    function openExternalSafe(url) {
+      if (!url) return;
+      if (hasPywebview()) window.pywebview.api.open_external_url(url);
+      else window.open(url, '_blank');
+    }
+
+    function setCommitTab(tab) {
+      activeCommitTab = tab;
+      document.getElementById('tabLocalCommits').classList.toggle('active', tab === 'local');
+      document.getElementById('tabRemoteCommits').classList.toggle('active', tab === 'remote');
+      renderUI(localEngine);
+    }
+
+    function toggleGhSidebar(forceOpen) {
+      const sidebar = document.getElementById('ghSidebar');
+      const backdrop = document.getElementById('ghSidebarBackdrop');
+      const willOpen = typeof forceOpen === 'boolean' ? forceOpen : !sidebar.classList.contains('open');
+      sidebar.classList.toggle('open', willOpen);
+      backdrop.classList.toggle('open', willOpen);
+    }
+
+    function renderGitHubWorkspace(state) {
+      const gh = (state && state.github) || {};
+      const headerBtn = document.getElementById('ghHeaderBtn');
+      const headerLabel = document.getElementById('ghHeaderLabel');
+      const authCard = document.getElementById('ghAuthCard');
+      const wsBox = document.getElementById('ghWorkspaceBox');
+      const cliBtn = document.getElementById('ghCliLoginBtn');
+      const editorTitle = document.getElementById('editorFileTitle');
+      const editorBadge = document.getElementById('editorModeBadge');
+
+      if (cliBtn) {
+        cliBtn.style.display = gh.ghCliAvailable === false ? 'none' : 'flex';
+      }
+
+      if (gh.connected && gh.user) {
+        headerBtn.classList.add('connected');
+        if (gh.activeRepo) {
+          headerLabel.innerHTML = `<span class="gh-live-dot"></span> ${escapeHtml(gh.activeRepo.full_name)} ▾`;
+        } else {
+          headerLabel.innerHTML = `<span class="gh-live-dot"></span> @${escapeHtml(gh.user.login)} • Pick Repo ▾`;
+        }
+        authCard.style.display = 'none';
+        wsBox.style.display = 'flex';
+        document.getElementById('ghAvatarImg').src = gh.user.avatar_url || '';
+        document.getElementById('ghUserLogin').textContent = `@${gh.user.login}`;
+        document.getElementById('ghAutoPushCheck').checked = gh.autoPush !== false;
+
+        filterGhRepos(gh.repos || [], gh.activeRepo);
+
+        const filesCard = document.getElementById('ghFilesCard');
+        const filesList = document.getElementById('ghFilesList');
+        if (gh.activeRepo) {
+          filesCard.style.display = 'flex';
+          document.getElementById('ghFilesHeaderTitle').textContent = `Files (${state.branch || 'main'})`;
+          const files = gh.files || [];
+          if (files.length === 0) {
+            filesList.innerHTML = `<div style="font-size: 10px; color: var(--text-muted); text-align: center; padding: 8px;">Empty branch. Click '+ New File' to add code.</div>`;
+          } else {
+            filesList.innerHTML = files.map(f => `
+              <div class="gh-list-item ${gh.activeFile === f.path ? 'active' : ''}" onclick="ghOpenFile('${escapeHtml(f.path)}')">
+                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">📄 ${escapeHtml(f.path)}</span>
+                <span class="gh-list-meta">${f.size || 0}B</span>
+              </div>
+            `).join('');
+          }
+          if (editorTitle) {
+            editorTitle.textContent = gh.activeFile ? `Editing: ${gh.activeFile}` : `Active Working Buffer`;
+          }
+          if (editorBadge) {
+            editorBadge.textContent = gh.autoPush !== false ? 'GitHub Sync ON' : 'Local Only';
+          }
+        } else {
+          filesCard.style.display = 'none';
+          if (editorTitle) editorTitle.textContent = 'Active Working Buffer';
+          if (editorBadge) editorBadge.textContent = 'Pick Repo';
+        }
+      } else {
+        headerBtn.classList.remove('connected');
+        headerLabel.textContent = 'Connect GitHub';
+        authCard.style.display = 'flex';
+        wsBox.style.display = 'none';
+        if (editorTitle) editorTitle.textContent = 'Active Working Buffer';
+        if (editorBadge) editorBadge.textContent = 'Editor';
+      }
+    }
+
+    function filterGhRepos(reposOverride, activeRepoOverride) {
+      const gh = (localEngine && localEngine.github) || {};
+      const repos = reposOverride || gh.repos || [];
+      const activeRepo = activeRepoOverride !== undefined ? activeRepoOverride : gh.activeRepo;
+      const q = (document.getElementById('ghRepoSearch').value || '').toLowerCase();
+      const repoListEl = document.getElementById('ghRepoList');
+      const filtered = repos.filter(r => (r.full_name || '').toLowerCase().includes(q));
+
+      if (filtered.length === 0) {
+        repoListEl.innerHTML = `<div style="font-size: 10px; color: var(--text-muted); text-align: center; padding: 8px;">No matching repositories found.</div>`;
+        return;
+      }
+      repoListEl.innerHTML = filtered.map(r => {
+        const isActive = activeRepo && activeRepo.full_name === r.full_name;
+        return `
+          <div class="gh-list-item ${isActive ? 'active' : ''}" onclick="ghSelectRepo('${escapeHtml(r.owner)}', '${escapeHtml(r.name)}')">
+            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${r.private ? '🔒' : '🌐'} ${escapeHtml(r.name)}</span>
+            <span class="gh-list-meta">${escapeHtml(r.default_branch || 'main')}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function ghLoginCli() {
+      if (!hasPywebview()) return;
+      logTerminal('🐙 Connecting via GitHub CLI...', 'cyan');
+      window.pywebview.api.gh_login_cli().then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function ghLoginToken() {
+      const tok = document.getElementById('ghTokenInput').value.trim();
+      if (!tok || !hasPywebview()) return;
+      logTerminal('🐙 Authenticating GitHub token...', 'cyan');
+      window.pywebview.api.gh_login_token(tok).then(res => {
+        if (res.ok) document.getElementById('ghTokenInput').value = '';
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function ghOpenTokenHelp() {
+      openExternalSafe('https://github.com/settings/tokens/new?description=Vision+Desktop+App&scopes=repo,read:user');
+    }
+
+    function ghLogout() {
+      if (!hasPywebview()) return;
+      window.pywebview.api.gh_logout().then(res => {
+        activeCommitTab = 'local';
+        renderUI(res.state);
+        logTerminal(res.message, 'yellow');
+      });
+    }
+
+    function ghRefreshRepos() {
+      if (!hasPywebview()) return;
+      window.pywebview.api.gh_list_repos().then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'cyan' : 'yellow');
+      });
+    }
+
+    function ghSelectRepo(owner, repo) {
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      logTerminal(`🐙 Linking ${owner}/${repo} & fetching branches...`, 'cyan');
+      window.pywebview.api.gh_select_repo(owner, repo).then(res => {
+        if (res.ok) {
+          activeCommitTab = 'remote';
+          document.getElementById('tabLocalCommits').classList.remove('active');
+          document.getElementById('tabRemoteCommits').classList.add('active');
+        }
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function ghToggleNewRepoForm() {
+      const f = document.getElementById('ghNewRepoForm');
+      f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+    }
+
+    function ghCreateRepo() {
+      const name = document.getElementById('ghNewRepoName').value.trim();
+      const desc = document.getElementById('ghNewRepoDesc').value.trim();
+      const isPriv = document.getElementById('ghNewRepoPrivate').checked;
+      if (!name || !hasPywebview()) return;
+
+      codeEditor.blur();
+      logTerminal(`🐙 Creating GitHub repository '${name}'...`, 'cyan');
+      window.pywebview.api.gh_create_repo(name, desc, isPriv).then(res => {
+        if (res.ok) {
+          document.getElementById('ghNewRepoName').value = '';
+          document.getElementById('ghNewRepoDesc').value = '';
+          document.getElementById('ghNewRepoForm').style.display = 'none';
+          activeCommitTab = 'remote';
+          document.getElementById('tabLocalCommits').classList.remove('active');
+          document.getElementById('tabRemoteCommits').classList.add('active');
+        }
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function ghOpenFile(path) {
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      window.pywebview.api.gh_open_file(path).then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'cyan' : 'yellow');
+      });
+    }
+
+    function ghPromptNewFile() {
+      const path = prompt('Enter new file path in repo (e.g. src/app.py or notes.md):', 'notes.md');
+      if (!path || !hasPywebview()) return;
+      window.pywebview.api.gh_create_file(path).then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function ghToggleAutoPush(enabled) {
+      if (!hasPywebview()) return;
+      window.pywebview.api.gh_set_auto_push(enabled).then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, 'cyan');
+      });
+    }
+
     // Initial setup
     updateLineNumbers();
     validateDelimitersClient(codeEditor.value);
@@ -1847,6 +2438,10 @@
     window.addEventListener('pywebviewready', () => {
       if (window.pywebview && window.pywebview.api) {
         window.pywebview.api.get_state().then(renderUI);
+        // Restore GitHub workspace session in background if configured
+        window.pywebview.api.gh_init().then(res => {
+          if (res && res.state) renderUI(res.state);
+        }).catch(() => {});
         // Automatically check for new updates on launch
         setTimeout(() => checkForUpdatesClient(false), 1200);
       }
