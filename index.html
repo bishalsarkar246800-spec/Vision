@@ -1359,7 +1359,7 @@
 
       // App Version Pill
       const verBtn = document.getElementById('versionCheckBtn');
-      if (verBtn && state.appVersion) {
+      if (verBtn && state.appVersion && typeof updateMode !== 'undefined' && updateMode === 'idle') {
         verBtn.textContent = `v${state.appVersion} ↻`;
       }
 
