@@ -47,12 +47,11 @@ echo "📋 Step 3: Injecting Info.plist..."
 cp Info.plist "dist/$APP_NAME.app/Contents/Info.plist"
 echo "   ✅ Info.plist injected"
 
-# Step 4: Code sign (without App Sandbox so in-app self-updater can replace the bundle on direct DMG/GitHub installs)
+# Step 4: Code sign (ad-hoc without hardened runtime so Python.framework loads without Team ID mismatch)
 echo ""
-echo "✍️  Step 4: Code signing (ad-hoc, hardened runtime)..."
+echo "✍️  Step 4: Code signing (ad-hoc)..."
 codesign \
   --deep --force --verify --verbose \
-  --options runtime \
   --sign - \
   "dist/$APP_NAME.app"
 echo "   ✅ Signed"
