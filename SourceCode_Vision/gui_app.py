@@ -11,12 +11,48 @@
 import sys
 import os
 import json
+import re
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
 import urllib.request
 import webbrowser
+import zipfile
 import webview
 
-APP_VERSION = "1.1.0"
+try:
+    import certifi  # Ensures PyInstaller bundles CA certs for HTTPS inside frozen apps
+except ImportError:
+    certifi = None
+
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    """Returns an SSL context backed by bundled certifi or macOS system certs."""
+    if certifi is not None:
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            return ssl.create_default_context(cafile=ca_path)
+    if os.path.exists("/etc/ssl/cert.pem"):
+        return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+    return ssl.create_default_context()
+
+
+def _parse_version_tuple(version_str: str):
+    """Parses 'v1.2.0-beta' -> (1, 2, 0) for accurate version comparison."""
+    cleaned = (version_str or "").strip().lstrip("vV")
+    parts = []
+    for seg in cleaned.split("."):
+        m = re.match(r"(\d+)", seg)
+        if m:
+            parts.append(int(m.group(1)))
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
 
 # Add current folder to path
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +70,16 @@ class VisionBridge:
 
     def __init__(self):
         self.engine = VersionControlEngine(author="Vision User")
+        self.window = None
+        self._update_lock = threading.Lock()
+        self._update_state = {
+            "status": "idle",       # idle | downloading | extracting | ready | error
+            "percent": 0,
+            "message": "",
+            "version": "",
+            "staged_target": None,
+            "temp_dir": None,
+        }
         # Load initial sample code
         self.initial_code = (
             "def calculate_metrics():\n"
@@ -113,7 +159,8 @@ class VisionBridge:
                 "date": c.timestamp,
                 "size": c.byte_size,
                 "is_dedup": c.is_deduplicated,
-                "seq": c.seq_num
+                "seq": c.seq_num,
+                "branch": getattr(c, 'branch_name', 'main')
             })
 
         # CAS Telemetry & Hash Table Buckets
@@ -137,11 +184,23 @@ class VisionBridge:
                 "nodes": nodes
             })
 
+        # Active Branches List
+        branches_list = []
+        for b in self.engine.list_branches():
+            branches_list.append({
+                "name": b[0],
+                "head": b[1],
+                "active": b[2]
+            })
+
         return {
+            "appVersion": APP_VERSION,
+            "isFrozen": bool(getattr(sys, 'frozen', False)),
             "buffer": self.engine.working_buffer,
             "diff": self.get_diff_text(),
             "head": self.engine.head_commit_id,
             "branch": self.engine.branch,
+            "branches": branches_list,
             "undoStack": undo_list,
             "redoStack": redo_list,
             "stagingQueue": staging_list,
@@ -215,6 +274,30 @@ class VisionBridge:
             "state": self.get_state()
         }
 
+    def create_branch(self, name: str):
+        ok, msg = self.engine.create_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
+    def checkout_branch(self, name: str):
+        ok, msg = self.engine.checkout_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
+    def delete_branch(self, name: str):
+        ok, msg = self.engine.delete_branch(name)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state()
+        }
+
     def run_demo(self):
         from version_engine import run_demo_simulation
         # Create fresh demo run
@@ -236,8 +319,32 @@ class VisionBridge:
         args = parts[1].strip() if len(parts) > 1 else ""
 
         if cmd == "help":
-            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, log, checkout <hash>, diff, clear, reset, status"
+            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, log, diff, clear, reset, status"
             return {"ok": True, "output": out, "state": self.get_state()}
+
+        elif cmd == "branch" or cmd == "branches":
+            if not args:
+                # List branches
+                lines = []
+                for b in self.engine.list_branches():
+                    prefix = "* " if b[2] else "  "
+                    head_str = f"({b[1][:8]})" if b[1] else "(ROOT)"
+                    lines.append(f"{prefix}{b[0]:<16} {head_str}")
+                return {"ok": True, "output": "\n".join(lines), "state": self.get_state()}
+            elif args.startswith("-d "):
+                target = args[3:].strip()
+                ok, msg = self.engine.delete_branch(target)
+                return {"ok": ok, "output": msg, "state": self.get_state()}
+            elif args.startswith("-b "):
+                target = args[3:].strip()
+                ok, msg = self.engine.create_branch(target)
+                if ok:
+                    self.engine.checkout_branch(target)
+                    msg = f"Created and switched to branch '{target}'."
+                return {"ok": ok, "output": msg, "state": self.get_state()}
+            else:
+                ok, msg = self.engine.create_branch(args)
+                return {"ok": ok, "output": msg, "state": self.get_state()}
 
         elif cmd == "write":
             if not args:
@@ -296,60 +403,353 @@ class VisionBridge:
         elif cmd == "update" or cmd == "check-update":
             upd = self.check_update()
             if upd.get("has_update"):
-                return {"ok": True, "output": f"Update available: v{upd['latest']}! Visit: {upd['release_url']}", "state": self.get_state()}
+                return {
+                    "ok": True,
+                    "output": f"Update available: v{upd['latest_version']}! Visit: {upd['release_url']}",
+                    "state": self.get_state()
+                }
             return {"ok": True, "output": f"Vision is up to date (v{APP_VERSION}).", "state": self.get_state()}
 
         else:
             return {"ok": False, "output": f"Unknown command: '{cmd}'. Type 'help' for commands.", "state": self.get_state()}
 
+    def _get_current_bundle_path(self):
+        """Returns the current .app path on macOS or install dir on Windows when frozen."""
+        if not getattr(sys, 'frozen', False):
+            return None
+        exe_path = os.path.abspath(sys.executable)
+        if sys.platform == 'darwin' and ".app/Contents/" in exe_path:
+            # e.g. /Applications/Vision.app/Contents/MacOS/Vision -> /Applications/Vision.app
+            parts = exe_path.split(".app/Contents/")[0] + ".app"
+            return parts
+        if sys.platform.startswith('win'):
+            return os.path.dirname(exe_path)
+        return None
+
+    @staticmethod
+    def _probe_url_exists(url: str) -> bool:
+        """Checks via HEAD whether a GitHub release asset URL exists."""
+        try:
+            req = urllib.request.Request(
+                url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
+            )
+            with urllib.request.urlopen(req, timeout=3.5, context=_get_ssl_context()) as resp:
+                return 200 <= resp.status < 400
+        except Exception:
+            return False
+
+    def _build_update_payload(self, tag: str, release_title: str, release_url: str,
+                              release_notes: str, mac_zip_url, dmg_url, win_url, source: str):
+        has_newer = _parse_version_tuple(tag) > _parse_version_tuple(APP_VERSION)
+        bundle_path = self._get_current_bundle_path()
+        direct_zip_url = mac_zip_url if sys.platform == 'darwin' else (win_url if sys.platform.startswith('win') else None)
+        return {
+            "ok": True,
+            "source": source,
+            "has_update": has_newer,
+            "current_version": APP_VERSION,
+            "latest_version": tag,
+            "release_title": release_title,
+            "release_url": release_url,
+            "release_notes": release_notes,
+            "mac_zip_url": mac_zip_url,
+            "mac_download_url": dmg_url,
+            "win_download_url": win_url,
+            "direct_zip_url": direct_zip_url,
+            "can_self_update": bool(bundle_path and direct_zip_url),
+            "platform": sys.platform,
+        }
+
+    def _check_update_via_web_redirect(self):
+        """
+        Rate-limit-free fallback: resolves github.com/<repo>/releases/latest redirect
+        to /releases/tag/vX.Y.Z without consuming the 60/hr unauthenticated API quota.
+        """
+        web_latest_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+        req = urllib.request.Request(
+            web_latest_url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
+        )
+        with urllib.request.urlopen(req, timeout=5.0, context=_get_ssl_context()) as resp:
+            final_url = resp.geturl()
+        m = re.search(r"/releases/tag/v?([^/?#]+)", final_url)
+        if not m:
+            raise RuntimeError(f"Could not parse release tag from redirect: {final_url}")
+
+        raw_tag = m.group(1)
+        tag = raw_tag.lstrip("vV")
+        base_dl = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag}"
+
+        mac_zip_candidate = f"{base_dl}/Vision-macOS-v{tag}.zip"
+        dmg_candidate = f"{base_dl}/Vision-macOS-Installer.dmg"
+        win_candidate = f"{base_dl}/Vision-Windows-x64.zip"
+
+        mac_zip_url = mac_zip_candidate if self._probe_url_exists(mac_zip_candidate) else None
+        dmg_url = dmg_candidate if self._probe_url_exists(dmg_candidate) else None
+        win_url = win_candidate if self._probe_url_exists(win_candidate) else None
+
+        return self._build_update_payload(
+            tag=tag,
+            release_title=f"Vision v{tag}",
+            release_url=final_url,
+            release_notes="",
+            mac_zip_url=mac_zip_url,
+            dmg_url=dmg_url,
+            win_url=win_url,
+            source="web-redirect",
+        )
+
     def check_update(self):
         """
-        Queries the GitHub Releases API to detect if a newer version is available.
-        Returns a dictionary with update details.
+        Queries GitHub Releases API (with automatic rate-limit-free web redirect fallback)
+        to detect if a newer version is available.
         """
+        override_url = os.environ.get("VISION_UPDATE_API_URL", "").strip()
+        api_error = None
         try:
-            url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            url = override_url or f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
             req = urllib.request.Request(url, headers={
                 "User-Agent": "Vision-Desktop-App",
                 "Accept": "application/vnd.github.v3+json"
             })
-            with urllib.request.urlopen(req, timeout=3.5) as resp:
+            with urllib.request.urlopen(req, timeout=4.5, context=_get_ssl_context()) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode('utf-8'))
-                    tag = data.get("tag_name", "").lstrip("v")
-                    # Compare version components
-                    latest_parts = [int(p) for p in tag.split(".") if p.isdigit()]
-                    curr_parts = [int(p) for p in APP_VERSION.split(".") if p.isdigit()]
-                    has_newer = latest_parts > curr_parts
-
-                    # Find platform asset download links
+                    tag = data.get("tag_name", "").lstrip("vV")
+                    mac_zip_url = None
                     dmg_url = None
                     win_url = None
                     for asset in data.get("assets", []):
                         name = asset.get("name", "").lower()
-                        if name.endswith(".dmg"):
-                            dmg_url = asset.get("browser_download_url")
+                        dl_url = asset.get("browser_download_url")
+                        if name.endswith(".zip") and ("mac" in name or "darwin" in name):
+                            mac_zip_url = dl_url
+                        elif name.endswith(".dmg"):
+                            dmg_url = dl_url
                         elif name.endswith(".zip") and "win" in name:
-                            win_url = asset.get("browser_download_url")
+                            win_url = dl_url
 
-                    return {
-                        "has_update": has_newer,
-                        "current_version": APP_VERSION,
-                        "latest_version": tag,
-                        "release_title": data.get("name", f"Vision v{tag}"),
-                        "release_url": data.get("html_url"),
-                        "release_notes": data.get("body", "")[:300],
-                        "mac_download_url": dmg_url,
-                        "win_download_url": win_url
-                    }
-        except Exception:
-            pass
+                    return self._build_update_payload(
+                        tag=tag,
+                        release_title=data.get("name", f"Vision v{tag}"),
+                        release_url=data.get("html_url"),
+                        release_notes=data.get("body", "")[:300],
+                        mac_zip_url=mac_zip_url,
+                        dmg_url=dmg_url,
+                        win_url=win_url,
+                        source="github-api",
+                    )
+        except Exception as exc:
+            api_error = str(exc)
+
+        if not override_url:
+            try:
+                return self._check_update_via_web_redirect()
+            except Exception as web_exc:
+                api_error = f"{api_error}; web fallback: {web_exc}"
 
         return {
+            "ok": False,
             "has_update": False,
             "current_version": APP_VERSION,
-            "latest_version": APP_VERSION
+            "latest_version": APP_VERSION,
+            "error": api_error or "Unknown update check failure"
         }
+
+    def _set_update_state(self, **kwargs):
+        with self._update_lock:
+            self._update_state.update(kwargs)
+
+    def get_update_status(self):
+        """Returns current background update download/extraction progress."""
+        with self._update_lock:
+            return {
+                "status": self._update_state["status"],
+                "percent": self._update_state["percent"],
+                "message": self._update_state["message"],
+                "version": self._update_state["version"],
+                "ready": self._update_state["status"] == "ready",
+            }
+
+    def start_self_update(self, download_url: str, version: str):
+        """
+        Downloads and stages the update archive in the background (VS Code / Antigravity style).
+        """
+        local_test_allowed = bool(os.environ.get("VISION_UPDATE_API_URL")) and (
+            download_url.startswith("http://127.0.0.1:") or download_url.startswith("http://localhost:")
+        )
+        if not download_url or not (download_url.startswith("https://") or local_test_allowed):
+            return {"ok": False, "message": "Invalid update download URL."}
+
+        bundle_path = self._get_current_bundle_path()
+        if not bundle_path:
+            return {
+                "ok": False,
+                "message": "Running from source — open Vision.app to use binary self-update."
+            }
+
+        with self._update_lock:
+            if self._update_state["status"] in ("downloading", "extracting"):
+                return {"ok": True, "message": "Update already in progress."}
+            self._update_state = {
+                "status": "downloading",
+                "percent": 0,
+                "message": f"Connecting to GitHub for v{version}...",
+                "version": version,
+                "staged_target": None,
+                "temp_dir": None,
+            }
+
+        def _worker():
+            temp_dir = None
+            try:
+                temp_dir = tempfile.mkdtemp(prefix="vision_update_")
+                archive_path = os.path.join(temp_dir, "update.zip")
+                extract_dir = os.path.join(temp_dir, "extracted")
+                os.makedirs(extract_dir, exist_ok=True)
+
+                req = urllib.request.Request(download_url, headers={"User-Agent": "Vision-Desktop-App"})
+                with urllib.request.urlopen(req, timeout=30, context=_get_ssl_context()) as resp:
+                    total_size = int(resp.headers.get("Content-Length") or 0)
+                    downloaded = 0
+                    with open(archive_path, "wb") as out_f:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            out_f.write(chunk)
+                            downloaded += len(chunk)
+                            pct = int((downloaded * 100) / total_size) if total_size > 0 else 50
+                            self._set_update_state(
+                                status="downloading",
+                                percent=min(pct, 99),
+                                message=f"Downloading Vision v{version}... ({min(pct, 99)}%)"
+                            )
+
+                self._set_update_state(
+                    status="extracting",
+                    percent=100,
+                    message=f"Extracting Vision v{version}..."
+                )
+
+                if sys.platform == 'darwin':
+                    # ditto preserves macOS symlinks, permissions & bundle layout cleanly
+                    subprocess.run(["ditto", "-x", "-k", archive_path, extract_dir], check=True)
+                    staged_app = None
+                    for root, dirs, _ in os.walk(extract_dir):
+                        for d in dirs:
+                            if d.endswith(".app"):
+                                staged_app = os.path.join(root, d)
+                                break
+                        if staged_app:
+                            break
+                    if not staged_app:
+                        raise RuntimeError("No .app bundle found inside update archive.")
+                    staged_target = staged_app
+                else:
+                    with zipfile.ZipFile(archive_path, "r") as zf:
+                        zf.extractall(extract_dir)
+                    staged_exe_dir = None
+                    for root, _, files in os.walk(extract_dir):
+                        if any(f.lower() == "vision.exe" for f in files):
+                            staged_exe_dir = root
+                            break
+                    if not staged_exe_dir:
+                        raise RuntimeError("Vision.exe not found inside update archive.")
+                    staged_target = staged_exe_dir
+
+                self._set_update_state(
+                    status="ready",
+                    percent=100,
+                    message=f"Vision v{version} ready! Click Restart to finish updating.",
+                    staged_target=staged_target,
+                    temp_dir=temp_dir,
+                )
+            except Exception as exc:
+                if temp_dir and os.path.exists(temp_dir):
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                self._set_update_state(
+                    status="error",
+                    percent=0,
+                    message=f"Update failed: {exc}",
+                    staged_target=None,
+                    temp_dir=None,
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"ok": True, "message": "Started background update download."}
+
+    def apply_update_and_restart(self):
+        """
+        Spawns a detached helper process to swap the running bundle with the staged
+        update once Vision exits, then relaunches the updated app automatically.
+        """
+        with self._update_lock:
+            staged_target = self._update_state.get("staged_target")
+            temp_dir = self._update_state.get("temp_dir")
+            ready = self._update_state.get("status") == "ready"
+
+        current_bundle = self._get_current_bundle_path()
+        if not ready or not staged_target or not current_bundle or not os.path.exists(staged_target):
+            return {"ok": False, "message": "No staged update ready to apply."}
+
+        pid = os.getpid()
+
+        if sys.platform == 'darwin':
+            helper_script = os.path.join(temp_dir, "apply_update.sh")
+            with open(helper_script, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/bin/bash\n"
+                    f"PID={pid}\n"
+                    f"OLD_APP={json.dumps(current_bundle)}\n"
+                    f"NEW_APP={json.dumps(staged_target)}\n"
+                    f"TEMP_DIR={json.dumps(temp_dir)}\n"
+                    "for i in $(seq 1 60); do\n"
+                    "  kill -0 \"$PID\" 2>/dev/null || break\n"
+                    "  sleep 0.2\n"
+                    "done\n"
+                    "rm -rf \"$OLD_APP\"\n"
+                    "ditto \"$NEW_APP\" \"$OLD_APP\"\n"
+                    "xattr -cr \"$OLD_APP\" 2>/dev/null || true\n"
+                    "open -n \"$OLD_APP\"\n"
+                    "rm -rf \"$TEMP_DIR\"\n"
+                )
+            os.chmod(helper_script, 0o755)
+            subprocess.Popen(
+                ["/bin/bash", helper_script],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        elif sys.platform.startswith('win'):
+            helper_script = os.path.join(temp_dir, "apply_update.bat")
+            exe_target = os.path.join(current_bundle, "Vision.exe")
+            with open(helper_script, "w", encoding="utf-8") as f:
+                f.write(
+                    "@echo off\n"
+                    "ping 127.0.0.1 -n 3 > nul\n"
+                    f'robocopy "{staged_target}" "{current_bundle}" /E /IS /IT > nul\n'
+                    f'start "" "{exe_target}"\n'
+                    f'rmdir /S /Q "{temp_dir}"\n'
+                )
+            subprocess.Popen(
+                ["cmd", "/c", helper_script],
+                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            return {"ok": False, "message": "Self-restart updater only supported on macOS and Windows."}
+
+        def _delayed_exit():
+            try:
+                if self.window is not None:
+                    self.window.destroy()
+            except Exception:
+                pass
+            os._exit(0)
+
+        threading.Timer(0.35, _delayed_exit).start()
+        return {"ok": True, "message": "Applying update and restarting Vision..."}
 
     def open_external_url(self, url: str):
         """Opens URL in user's default browser."""
@@ -404,6 +804,16 @@ def set_macos_dock_icon():
 
 
 def main():
+    if "--version" in sys.argv:
+        print(APP_VERSION)
+        return
+    if "--check-update" in sys.argv:
+        bridge = VisionBridge()
+        res = bridge.check_update()
+        res["bundlePath"] = bridge._get_current_bundle_path()
+        print(json.dumps(res, indent=2))
+        return
+
     set_macos_dock_icon()
     bridge = VisionBridge()
     html_file = get_html_path()
@@ -419,6 +829,7 @@ def main():
         text_select=True,
         background_color='#FDFBF7'
     )
+    bridge.window = window
     # Re-apply dock icon once webview initializes
     set_macos_dock_icon()
     webview.start(debug=False)

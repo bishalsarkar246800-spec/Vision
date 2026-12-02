@@ -130,7 +130,7 @@
     body[data-mode="dark"] .preset-pill {
       background: #21262D;
       border-color: #30363D;
-      color: #8B949E;
+      color: #C9D1D9;
     }
     body[data-mode="dark"] .preset-pill:hover {
       background: #30363D;
@@ -141,6 +141,7 @@
     }
     body[data-mode="dark"] .demo-btn {
       border-color: #30363D;
+      color: #111827;
     }
     body[data-mode="dark"] .update-banner-bar {
       background: #21262D;
@@ -149,6 +150,23 @@
     }
     body[data-mode="dark"] .status-banner {
       border-color: #30363D;
+      color: #111827;
+    }
+    body[data-mode="dark"] .status-banner.error {
+      color: #991B1B;
+    }
+    body[data-mode="dark"] .brand-icon,
+    body[data-mode="dark"] .badge-pill,
+    body[data-mode="dark"] .queue-node-card,
+    body[data-mode="dark"] .commit-hash-pill,
+    body[data-mode="dark"] .checkout-btn,
+    body[data-mode="dark"] .chain-node,
+    body[data-mode="dark"] .btn-yellow,
+    body[data-mode="dark"] .btn-red,
+    body[data-mode="dark"] .btn-green,
+    body[data-mode="dark"] .btn-purple,
+    body[data-mode="dark"] .btn-blue {
+      color: #111827;
     }
     body[data-mode="dark"] .neo-btn {
       border-color: #30363D;
@@ -173,6 +191,84 @@
     .dark-mode-toggle:active {
       transform: translate(2px, 2px);
       box-shadow: 0 0 0 #000;
+    }
+
+    /* Branch Selector Styles */
+    .branch-selector-group {
+      display: flex;
+      align-items: center;
+      background: var(--bg-card);
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-pill);
+      padding: 2px 6px 2px 8px;
+      gap: 5px;
+      box-shadow: 1.5px 1.5px 0px #000;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .branch-icon {
+      font-size: 12px;
+    }
+    .branch-dropdown {
+      background: transparent;
+      border: none;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--text-main);
+      outline: none;
+      cursor: pointer;
+      padding: 1px 4px;
+    }
+    .branch-new-btn {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--accent-primary);
+      border: 1.5px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 11px;
+      cursor: pointer;
+      box-shadow: 1px 1px 0 #000;
+      transition: transform 0.1s;
+    }
+    .branch-new-btn:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    .commit-branch-tag {
+      font-size: 9px;
+      font-weight: 800;
+      font-family: ui-monospace, monospace;
+      padding: 1px 5px;
+      background: var(--accent-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      color: var(--text-main);
+      display: inline-block;
+    }
+    body[data-mode="dark"] .branch-selector-group {
+      background: #21262D;
+      border-color: #30363D;
+      box-shadow: 1.5px 1.5px 0 #000;
+    }
+    body[data-mode="dark"] .branch-dropdown {
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .branch-dropdown option {
+      background: #161B22;
+      color: #E6EDF3;
+    }
+    body[data-mode="dark"] .branch-new-btn {
+      border-color: #30363D;
+      color: #000;
+    }
+    body[data-mode="dark"] .commit-branch-tag {
+      border-color: #30363D;
+      color: #111827;
     }
 
     * {
@@ -823,15 +919,17 @@
     /* Auto-Update Banner & Modal */
     .update-banner-bar {
       display: none;
+      flex-shrink: 0;
       background: #FEF08A;
       color: #000000;
-      border-bottom: 2px solid #000000;
-      padding: 6px 16px;
+      border: 2px solid #000000;
+      border-radius: var(--radius-card);
+      padding: 7px 14px;
       font-size: 11px;
       font-weight: 700;
       align-items: center;
       justify-content: space-between;
-      box-shadow: 0 2px 0 #000000;
+      box-shadow: var(--shadow-card);
       z-index: 1000;
     }
     .update-banner-bar.show {
@@ -844,6 +942,7 @@
     }
     .update-btn-action {
       background: #A7F3D0;
+      color: #000000;
       border: 2px solid #000;
       border-radius: 6px;
       padding: 3px 10px;
@@ -863,10 +962,51 @@
     .update-close-btn {
       background: transparent;
       border: none;
+      color: inherit;
       font-size: 14px;
       cursor: pointer;
       font-weight: 900;
       margin-left: 10px;
+    }
+    .update-progress-wrap {
+      display: none;
+      width: 140px;
+      height: 10px;
+      background: #FFFFFF;
+      border: 1.5px solid #000;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .update-progress-wrap.show {
+      display: block;
+    }
+    .update-progress-fill {
+      width: 0%;
+      height: 100%;
+      background: #22C55E;
+      transition: width 0.2s ease;
+    }
+    .version-check-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-pill);
+      box-shadow: 1px 1px 0px #000;
+      background: var(--accent-primary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: transform 0.1s;
+    }
+    .version-check-pill:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    body[data-mode="dark"] .version-check-pill {
+      color: #111827;
+      border-color: #30363D;
     }
   </style>
 </head>
@@ -876,10 +1016,13 @@
   <div id="updateBanner" class="update-banner-bar">
     <div style="display: flex; align-items: center; gap: 8px;">
       <span style="font-size: 14px;">🚀</span>
-      <span><b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v1.2.0</span> is ready for download.</span>
+      <span id="updateBannerText"><b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v1.2.0</span> is ready.</span>
     </div>
-    <div style="display: flex; align-items: center; gap: 6px;">
-      <button id="updateDownloadBtn" class="update-btn-action" onclick="handleDownloadUpdate()">⚡ Update Now</button>
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <div id="updateProgressWrap" class="update-progress-wrap">
+        <div id="updateProgressFill" class="update-progress-fill"></div>
+      </div>
+      <button id="updateDownloadBtn" class="update-btn-action" onclick="handleDownloadUpdate()">⚡ Download & Update</button>
       <button class="update-close-btn" onclick="dismissUpdateBanner()" title="Dismiss">✕</button>
     </div>
   </div>
@@ -889,7 +1032,17 @@
     <div class="header-left">
       <div class="brand-icon">⬡</div>
       <div class="brand-title">Vision :: Version Control</div>
-      <span class="badge-pill" style="background: var(--accent-primary);">Custom DSA Engine • Active / Ready</span>
+      
+      <!-- Branch Selector Group -->
+      <div class="branch-selector-group" title="Active Branch">
+        <span class="branch-icon">🌿</span>
+        <select id="branchSelect" class="branch-dropdown" onchange="handleBranchSwitch(this.value)" title="Switch Active Branch">
+          <option value="main">main</option>
+        </select>
+        <button class="branch-new-btn" onclick="handleNewBranch()" title="Create New Branch">+</button>
+      </div>
+
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.2.0 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -970,18 +1123,18 @@
             <div class="dot dot-yellow"></div>
             <div class="dot dot-green"></div>
           </div>
-          <span style="font-size: 11px; font-weight: 800; color: #9CA3AF; font-family: ui-monospace, monospace;">vision/main</span>
+          <span id="terminalBranchLabel" style="font-size: 11px; font-weight: 800; color: #9CA3AF; font-family: ui-monospace, monospace;">vision/main</span>
         </div>
         <div class="console-body">
           <div id="terminalLogs" class="terminal-logs">
             <div class="cyan"># Vision DSA Engine Initialized.</div>
             <div class="dim"># Linux/macOS active. Pure custom Stack, Queue & HashTable.</div>
             <div class="dim">Type commands below or use the added buttons!</div>
-            <div class="yellow">Available: write, undo, redo, stage, commit, log, checkout, diff, reset, status.</div>
+            <div class="yellow">Available: write, undo, redo, stage, commit, branch, checkout, diff, reset, status.</div>
             <br>
           </div>
           <div class="terminal-input-bar">
-            <span class="terminal-prompt-label">vision/main &gt; $</span>
+            <span id="terminalPromptLabel" class="terminal-prompt-label">vision/main &gt; $</span>
             <input type="text" id="terminalInput" class="terminal-input" placeholder="type command... (Press Enter)" autocomplete="off">
           </div>
         </div>
@@ -1204,9 +1357,28 @@
       // Diff
       document.getElementById('diffContent').innerHTML = formatDiff(state.diff || 'Working buffer matches HEAD commit snapshot');
 
+      // App Version Pill
+      const verBtn = document.getElementById('versionCheckBtn');
+      if (verBtn && state.appVersion && typeof updateMode !== 'undefined' && updateMode === 'idle') {
+        verBtn.textContent = `v${state.appVersion} ↻`;
+      }
+
       // Head Badge
       const headShort = state.head ? state.head.substring(0, 8) : 'ROOT';
       document.getElementById('headBadge').innerText = `HEAD: ${headShort}`;
+
+      // Branch Selector & Terminal Updates
+      const currentBranch = state.branch || 'main';
+      const branchSelect = document.getElementById('branchSelect');
+      if (branchSelect && state.branches) {
+        branchSelect.innerHTML = state.branches.map(b => `
+          <option value="${b.name}" ${b.name === currentBranch ? 'selected' : ''}>${b.name}${b.name === currentBranch ? ' (active)' : ''}</option>
+        `).join('');
+      }
+      const termBranch = document.getElementById('terminalBranchLabel');
+      if (termBranch) termBranch.textContent = `vision/${currentBranch}`;
+      const termPrompt = document.getElementById('terminalPromptLabel');
+      if (termPrompt) termPrompt.innerHTML = `vision/${currentBranch} &gt; $`;
 
       // Commit List
       const commitList = document.getElementById('commitList');
@@ -1218,7 +1390,10 @@
             <div class="commit-left">
               <span class="commit-hash-pill">${c.id.substring(0, 8)}</span>
               <div class="commit-details">
-                <span class="commit-msg">${c.message}</span>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <span class="commit-msg">${c.message}</span>
+                  <span class="commit-branch-tag">${c.branch || 'main'}</span>
+                </div>
                 <span class="commit-meta">${c.author} • ${c.size}B ${c.is_dedup ? '• <b style="color:#16A34A;">DEDUP</b>' : ''}</span>
               </div>
             </div>
@@ -1429,6 +1604,36 @@
       }
     }
 
+    function handleBranchSwitch(branchName) {
+      if (hasPywebview()) {
+        window.pywebview.api.checkout_branch(branchName).then(res => {
+          renderUI(res.state);
+          logTerminal(res.message, res.ok ? 'green' : 'yellow');
+        });
+      } else {
+        logTerminal(`$ checkout ${branchName} -> Switched to branch`, 'green');
+      }
+    }
+
+    function handleNewBranch() {
+      const name = prompt("Enter new branch name (e.g. feature-calc, dev, hotfix):");
+      if (!name) return;
+      const cleanName = name.trim();
+      if (!cleanName) return;
+
+      if (hasPywebview()) {
+        window.pywebview.api.create_branch(cleanName).then(res => {
+          renderUI(res.state);
+          logTerminal(res.message, res.ok ? 'green' : 'yellow');
+          if (res.ok && confirm(`Branch '${cleanName}' created! Switch to it now?`)) {
+            handleBranchSwitch(cleanName);
+          }
+        });
+      } else {
+        logTerminal(`$ branch ${cleanName} -> Created branch`, 'green');
+      }
+    }
+
     function triggerDemo() {
       logTerminal(`▶ Running Automated End-to-End Walkthrough...`, 'cyan');
       if (hasPywebview()) {
@@ -1488,27 +1693,140 @@
     });
 
     // =========================================================================
-    // AUTO-UPDATE MECHANISM
+    // AUTO-UPDATE MECHANISM (VS Code / Antigravity In-App Updater)
     // =========================================================================
     let latestUpdateInfo = null;
+    let updateMode = 'idle'; // idle | available | downloading | ready
+    let updatePollTimer = null;
 
-    function checkForUpdatesClient() {
-      if (hasPywebview()) {
-        window.pywebview.api.check_update().then(info => {
-          if (info && info.has_update) {
-            latestUpdateInfo = info;
-            const banner = document.getElementById('updateBanner');
-            const badge = document.getElementById('updateVersionBadge');
-            badge.innerText = `v${info.latest_version}`;
-            banner.classList.add('show');
-            logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
+    function checkForUpdatesClient(manual = false) {
+      if (!hasPywebview()) return;
+      const verBtn = document.getElementById('versionCheckBtn');
+      if (manual && verBtn) verBtn.textContent = 'Checking...';
+
+      window.pywebview.api.check_update().then(info => {
+        if (info && info.has_update) {
+          latestUpdateInfo = info;
+          if (updateMode === 'idle') updateMode = 'available';
+          const banner = document.getElementById('updateBanner');
+          const bannerText = document.getElementById('updateBannerText');
+          const btn = document.getElementById('updateDownloadBtn');
+          if (verBtn) {
+            verBtn.style.background = '#4ADE80';
+            verBtn.style.color = '#000';
+            verBtn.textContent = `🚀 v${info.latest_version} Ready!`;
           }
-        }).catch(() => {});
-      }
+          if (updateMode === 'available') {
+            bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${info.latest_version}</span> is ready.`;
+            btn.disabled = false;
+            btn.innerText = info.can_self_update ? '⚡ Download & Update' : '🌐 Get Update';
+            document.getElementById('updateProgressWrap').classList.remove('show');
+          }
+          banner.classList.add('show');
+          logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
+        } else if (info && info.ok) {
+          const curVer = info.current_version || '1.2.0';
+          if (manual && verBtn) {
+            verBtn.textContent = `✓ Up to date (v${curVer})`;
+            logTerminal(`[UPDATE] You are running the latest version (v${curVer}).`, 'green');
+            setTimeout(() => {
+              if (updateMode === 'idle') verBtn.textContent = `v${curVer} ↻`;
+            }, 2500);
+          } else if (verBtn) {
+            verBtn.textContent = `v${curVer} ↻`;
+          }
+        } else {
+          const curVer = (info && info.current_version) ? info.current_version : '1.2.0';
+          if (manual && verBtn) {
+            verBtn.textContent = '⚠ Offline / Retry ↻';
+            logTerminal(`[UPDATE] Could not reach GitHub: ${info && info.error ? info.error : 'Network unavailable'}`, 'yellow');
+            setTimeout(() => {
+              if (updateMode === 'idle') verBtn.textContent = `v${curVer} ↻`;
+            }, 3000);
+          } else if (verBtn) {
+            verBtn.textContent = `v${curVer} ↻`;
+          }
+        }
+      }).catch(() => {
+        if (manual && verBtn) verBtn.textContent = 'Check Failed ↻';
+      });
+    }
+
+    function pollUpdateProgress() {
+      if (!hasPywebview()) return;
+      window.pywebview.api.get_update_status().then(st => {
+        const bannerText = document.getElementById('updateBannerText');
+        const progressWrap = document.getElementById('updateProgressWrap');
+        const progressFill = document.getElementById('updateProgressFill');
+        const btn = document.getElementById('updateDownloadBtn');
+
+        if (st.status === 'downloading' || st.status === 'extracting') {
+          progressWrap.classList.add('show');
+          progressFill.style.width = `${st.percent || 0}%`;
+          bannerText.innerHTML = `<b>Updating...</b> ${st.message}`;
+          btn.disabled = true;
+          btn.innerText = st.status === 'extracting' ? '📦 Extracting...' : `⬇️ ${st.percent}%`;
+        } else if (st.status === 'ready') {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          updateMode = 'ready';
+          progressWrap.classList.remove('show');
+          bannerText.innerHTML = `<b>Update Downloaded!</b> Vision <b>v${st.version}</b> is ready to install.`;
+          btn.disabled = false;
+          btn.style.background = '#FEF08A';
+          btn.innerText = '🔄 Restart to Update';
+          logTerminal(`[UPDATE] v${st.version} downloaded & staged. Click 'Restart to Update' to apply!`, 'green');
+        } else if (st.status === 'error') {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          updateMode = 'available';
+          progressWrap.classList.remove('show');
+          bannerText.innerHTML = `<b>Update Warning:</b> ${st.message}`;
+          btn.disabled = false;
+          btn.innerText = '🌐 Open Release';
+          logTerminal(`[UPDATE ERROR] ${st.message}`, 'yellow');
+        }
+      }).catch(() => {});
     }
 
     function handleDownloadUpdate() {
       if (!latestUpdateInfo) return;
+
+      if (updateMode === 'ready' && hasPywebview()) {
+        const btn = document.getElementById('updateDownloadBtn');
+        btn.disabled = true;
+        btn.innerText = '⏳ Restarting...';
+        window.pywebview.api.apply_update_and_restart().then(res => {
+          if (!res || !res.ok) {
+            btn.disabled = false;
+            btn.innerText = '🔄 Retry Restart';
+            logTerminal(`[UPDATE] ${res ? res.message : 'Restart failed'}`, 'yellow');
+          }
+        });
+        return;
+      }
+
+      if (updateMode === 'available' && hasPywebview() && latestUpdateInfo.can_self_update && latestUpdateInfo.direct_zip_url) {
+        updateMode = 'downloading';
+        const btn = document.getElementById('updateDownloadBtn');
+        btn.disabled = true;
+        btn.innerText = '⬇️ Starting...';
+        document.getElementById('updateProgressWrap').classList.add('show');
+
+        window.pywebview.api.start_self_update(latestUpdateInfo.direct_zip_url, latestUpdateInfo.latest_version).then(res => {
+          if (res && res.ok) {
+            if (updatePollTimer) clearInterval(updatePollTimer);
+            updatePollTimer = setInterval(pollUpdateProgress, 250);
+          } else {
+            updateMode = 'available';
+            btn.disabled = false;
+            btn.innerText = '🌐 Open Release';
+            logTerminal(`[UPDATE] ${res ? res.message : 'Could not start update'}`, 'yellow');
+          }
+        });
+        return;
+      }
+
       const targetUrl = latestUpdateInfo.release_url || 'https://github.com/bishalsarkar246800-spec/Vision/releases';
       if (hasPywebview()) {
         window.pywebview.api.open_external_url(targetUrl);
@@ -1530,7 +1848,7 @@
       if (window.pywebview && window.pywebview.api) {
         window.pywebview.api.get_state().then(renderUI);
         // Automatically check for new updates on launch
-        setTimeout(checkForUpdatesClient, 1200);
+        setTimeout(() => checkForUpdatesClient(false), 1200);
       }
     });
   </script>
