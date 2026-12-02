@@ -395,6 +395,81 @@ class TestBranchingSystem(unittest.TestCase):
         self.assertNotIn("temp-experiment", names)
 
 
+class TestGitHubSyncClient(unittest.TestCase):
+    """Mocked verification of GitHubSyncClient repo, branch, and commit sync."""
+
+    def test_github_sync_workflow_mocked(self):
+        import base64
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from github_sync import GitHubSyncClient
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_file = os.path.join(tmpdir, "gh_cfg.json")
+            client = GitHubSyncClient(config_path=cfg_file)
+
+            calls = []
+
+            def fake_request(method, endpoint, body=None, token_override=None):
+                calls.append((method, endpoint, body))
+                if endpoint == "/user":
+                    return {"login": "bishal", "name": "Bishal", "avatar_url": "https://a", "html_url": "https://github.com/bishal"}
+                if method == "POST" and endpoint == "/user/repos":
+                    return {
+                        "id": 99,
+                        "name": body["name"],
+                        "full_name": f"bishal/{body['name']}",
+                        "owner": {"login": "bishal"},
+                        "private": body["private"],
+                        "default_branch": "main",
+                        "description": body["description"],
+                        "html_url": f"https://github.com/bishal/{body['name']}",
+                    }
+                if endpoint.endswith("/branches?per_page=100"):
+                    return [{"name": "main", "commit": {"sha": "abc1234"}}]
+                if endpoint.endswith("/git/ref/heads/main"):
+                    return {"object": {"sha": "abc1234"}}
+                if method == "POST" and endpoint.endswith("/git/refs"):
+                    return {"object": {"sha": body["sha"]}}
+                if "/contents/README.md" in endpoint and method == "GET":
+                    raw = base64.b64encode(b"# Hello Vision\n").decode("ascii")
+                    return {"path": "README.md", "sha": "blob111", "size": 15, "content": raw, "html_url": "https://x"}
+                if "/contents/README.md" in endpoint and method == "PUT":
+                    return {
+                        "commit": {"sha": "commit999", "html_url": "https://github.com/commit999"},
+                        "content": {"sha": "blob222"},
+                    }
+                return {}
+
+            with patch.object(client, "_request", side_effect=fake_request):
+                user = client.login_with_token("ghp_test_token")
+                self.assertEqual(user["login"], "bishal")
+                self.assertTrue(os.path.exists(cfg_file))
+
+                repo = client.create_repo("demo-vision", "Live test repo", private=True)
+                self.assertEqual(repo["full_name"], "bishal/demo-vision")
+                self.assertTrue(repo["private"])
+
+                branch = client.create_branch("bishal", "demo-vision", "feature-ui", from_branch="main")
+                self.assertEqual(branch["name"], "feature-ui")
+                self.assertEqual(branch["sha"], "abc1234")
+
+                file_data = client.get_file_content("bishal", "demo-vision", "README.md", "feature-ui")
+                self.assertEqual(file_data["content"], "# Hello Vision\n")
+
+                pushed = client.push_file_commit(
+                    "bishal", "demo-vision", "README.md", "feature-ui",
+                    "# Updated\n", "docs: update README", sha=file_data["sha"]
+                )
+                self.assertEqual(pushed["sha"], "commit999")
+                self.assertEqual(pushed["file_sha"], "blob222")
+
+            client.clear_config()
+            self.assertFalse(client.is_connected)
+            self.assertFalse(os.path.exists(cfg_file))
+
+
 if __name__ == "__main__":
     unittest.main()
 

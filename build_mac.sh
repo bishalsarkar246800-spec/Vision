@@ -8,7 +8,7 @@
 
 set -e  # Exit on any error
 
-VERSION=${1:-"1.2.0"}
+VERSION=${1:-"1.3.0"}
 APP_NAME="Vision"
 BUNDLE_ID="com.bishalsarkar.vision"
 REPO="bishalsarkar246800-spec/Vision"

@@ -27,7 +27,7 @@ try:
 except ImportError:
     certifi = None
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
 
 
@@ -60,6 +60,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from version_engine import VersionControlEngine, OperationType
+from github_sync import GitHubSyncClient, GitHubSyncError
 
 
 class VisionBridge:
@@ -70,6 +71,13 @@ class VisionBridge:
 
     def __init__(self):
         self.engine = VersionControlEngine(author="Vision User")
+        self.gh = GitHubSyncClient()
+        self.auto_push_github = True
+        self._gh_repos = []
+        self._gh_files = []
+        self._gh_remote_commits = []
+        self._remote_baseline_content = None
+        self._gh_cli_available = bool(GitHubSyncClient.detect_gh_cli_token())
         self.window = None
         self._update_lock = threading.Lock()
         self._update_state = {
@@ -91,12 +99,18 @@ class VisionBridge:
     def get_diff_text(self) -> str:
         head_id = self.engine.head_commit_id
         current = self.engine.working_buffer
-        if head_id is None:
+        head_content = None
+
+        if head_id is not None:
+            head_commit = self.engine.get_commit_by_id(head_id)
+            if head_commit:
+                head_content = self.engine.cas_storage.retrieve_payload(head_commit.blob_hash)
+
+        if head_content is None and self._remote_baseline_content is not None:
+            head_content = self._remote_baseline_content
+
+        if head_content is None:
             return "Working buffer matches HEAD commit snapshot"
-        head_commit = self.engine.get_commit_by_id(head_id)
-        if not head_commit:
-            return "Working buffer matches HEAD commit snapshot"
-        head_content = self.engine.cas_storage.retrieve_payload(head_commit.blob_hash) or ""
         if head_content == current:
             return "Working buffer matches HEAD commit snapshot"
 
@@ -205,6 +219,17 @@ class VisionBridge:
             "redoStack": redo_list,
             "stagingQueue": staging_list,
             "commits": commits_list,
+            "github": {
+                "connected": self.gh.is_connected,
+                "user": self.gh.user,
+                "activeRepo": self.gh.active_repo_meta,
+                "activeFile": self.gh.active_file_path,
+                "repos": self._gh_repos,
+                "files": self._gh_files,
+                "remoteCommits": self._gh_remote_commits,
+                "autoPush": self.auto_push_github,
+                "ghCliAvailable": self._gh_cli_available,
+            },
             "telemetry": {
                 "totalSnapshots": tele.total_commit_payloads,
                 "uniqueBlobs": tele.unique_blobs,
@@ -235,6 +260,27 @@ class VisionBridge:
 
     def commit(self, message: str):
         ok, rec, msg = self.engine.commit(message)
+        if ok and self.gh.is_connected and self.gh.active_owner and self.auto_push_github:
+            target_file = self.gh.active_file_path or "vision_snapshot.txt"
+            try:
+                push_res = self.gh.push_file_commit(
+                    owner=self.gh.active_owner,
+                    repo=self.gh.active_repo,
+                    path=target_file,
+                    branch=self.engine.branch,
+                    content=self.engine.working_buffer,
+                    message=message,
+                    sha=self.gh.active_file_sha,
+                )
+                self._remote_baseline_content = self.engine.working_buffer
+                self._refresh_remote_branch_view(load_active_file=False)
+                sha_short = (push_res.get("sha") or "")[:7]
+                msg = (
+                    f"{msg} | Pushed to GitHub: {self.gh.active_full_name}@{self.engine.branch} "
+                    f"({target_file}, {sha_short})"
+                )
+            except GitHubSyncError as exc:
+                msg = f"{msg} | GitHub Push failed: {exc}"
         return {
             "ok": ok,
             "message": msg,
@@ -262,11 +308,16 @@ class VisionBridge:
         return self.get_state()
 
     def reset(self):
-        self.engine = VersionControlEngine(author="Vision User")
+        author = self.gh.user["login"] if self.gh.is_connected and self.gh.user else "Vision User"
+        self.engine = VersionControlEngine(author=author)
+        self._remote_baseline_content = None
         self.engine.write_replace(self.initial_code, "Initial buffer load")
         return self.get_state()
 
     def checkout(self, commit_id: str):
+        # If query is a known branch name, use branch switcher so GitHub sync runs
+        if self.engine._branch_table.contains((commit_id or "").strip()):
+            return self.checkout_branch(commit_id.strip())
         ok, rec, msg = self.engine.checkout(commit_id)
         return {
             "ok": ok,
@@ -275,7 +326,25 @@ class VisionBridge:
         }
 
     def create_branch(self, name: str):
-        ok, msg = self.engine.create_branch(name)
+        clean_name = (name or "").strip()
+        if self.gh.is_connected and self.gh.active_owner:
+            try:
+                self.gh.create_branch(
+                    owner=self.gh.active_owner,
+                    repo=self.gh.active_repo,
+                    new_branch=clean_name,
+                    from_branch=self.engine.branch,
+                )
+            except GitHubSyncError as exc:
+                return {
+                    "ok": False,
+                    "message": f"GitHub branch create failed: {exc}",
+                    "state": self.get_state(),
+                }
+
+        ok, msg = self.engine.create_branch(clean_name)
+        if ok and self.gh.is_connected and self.gh.active_owner:
+            msg = f"Created branch '{clean_name}' locally & on GitHub ({self.gh.active_full_name})!"
         return {
             "ok": ok,
             "message": msg,
@@ -283,7 +352,11 @@ class VisionBridge:
         }
 
     def checkout_branch(self, name: str):
-        ok, msg = self.engine.checkout_branch(name)
+        clean_name = (name or "").strip()
+        ok, msg = self.engine.checkout_branch(clean_name)
+        if ok and self.gh.is_connected and self.gh.active_owner:
+            self._refresh_remote_branch_view(load_active_file=True)
+            msg = f"Switched to GitHub branch '{clean_name}' ({self.gh.active_full_name})."
         return {
             "ok": ok,
             "message": msg,
@@ -291,11 +364,220 @@ class VisionBridge:
         }
 
     def delete_branch(self, name: str):
-        ok, msg = self.engine.delete_branch(name)
+        clean_name = (name or "").strip()
+        if self.gh.is_connected and self.gh.active_owner and clean_name != self.engine.branch:
+            try:
+                self.gh.delete_branch(self.gh.active_owner, self.gh.active_repo, clean_name)
+            except GitHubSyncError as exc:
+                return {
+                    "ok": False,
+                    "message": f"GitHub branch delete failed: {exc}",
+                    "state": self.get_state(),
+                }
+        ok, msg = self.engine.delete_branch(clean_name)
+        if ok and self.gh.is_connected and self.gh.active_owner:
+            msg = f"Deleted branch '{clean_name}' locally & on GitHub."
         return {
             "ok": ok,
             "message": msg,
             "state": self.get_state()
+        }
+
+    # -------------------------------------------------------------------------
+    # GitHub Live Sync API Methods
+    # -------------------------------------------------------------------------
+
+    def _sync_engine_to_github_branches(self, branch_names: list, default_branch: str) -> None:
+        """Rebuilds local VersionControlEngine branch pointers to mirror GitHub branches."""
+        author = self.gh.user["login"] if self.gh.is_connected and self.gh.user else "Vision User"
+        self.engine = VersionControlEngine(author=author)
+        active = default_branch if default_branch in branch_names else (branch_names[0] if branch_names else "main")
+
+        # Ensure active branch exists and is checked out cleanly
+        if active != "main" and not self.engine._branch_table.contains(active):
+            self.engine.create_branch(active)
+            self.engine.checkout_branch(active)
+        for bname in branch_names:
+            if not self.engine._branch_table.contains(bname):
+                self.engine.create_branch(bname)
+        if "main" not in branch_names and active != "main" and self.engine._branch_table.contains("main"):
+            self.engine.delete_branch("main")
+
+    def _refresh_remote_branch_view(self, load_active_file: bool = False) -> None:
+        """Refreshes files & remote commits for the currently active GitHub repo & branch."""
+        if not (self.gh.is_connected and self.gh.active_owner):
+            return
+        owner = self.gh.active_owner
+        repo = self.gh.active_repo
+        branch = self.engine.branch
+
+        try:
+            self._gh_files = self.gh.list_files(owner, repo, branch)
+        except GitHubSyncError:
+            self._gh_files = []
+
+        try:
+            self._gh_remote_commits = self.gh.list_commits(owner, repo, branch)
+        except GitHubSyncError:
+            self._gh_remote_commits = []
+
+        if load_active_file:
+            candidate = self.gh.active_file_path
+            file_paths = [f["path"] for f in self._gh_files]
+            if candidate and candidate in file_paths:
+                self._load_remote_file_into_buffer(candidate)
+            elif file_paths:
+                # Prefer README.md or small code/text file if present
+                preferred = next(
+                    (p for p in file_paths if p.lower() == "readme.md"),
+                    next((p for p in file_paths if p.endswith((".py", ".md", ".txt", ".js", ".html", ".json"))), file_paths[0]),
+                )
+                self._load_remote_file_into_buffer(preferred)
+            else:
+                self.gh.active_file_path = None
+                self.gh.active_file_sha = None
+                self._remote_baseline_content = ""
+                self.engine.write_replace("", "Empty GitHub branch")
+
+    def _load_remote_file_into_buffer(self, path: str) -> None:
+        file_obj = self.gh.get_file_content(
+            self.gh.active_owner, self.gh.active_repo, path, self.engine.branch
+        )
+        self._remote_baseline_content = file_obj["content"]
+        self.engine.rollback_engine.set_buffer_direct(
+            content=file_obj["content"],
+            op_type=OperationType.CHECKOUT,
+            description=f"Loaded {path} ({self.engine.branch})",
+        )
+
+    def gh_init(self):
+        """Restores saved GitHub session if present without slowing startup."""
+        cfg = self.gh.load_saved_config()
+        saved_tok = cfg.get("token")
+        if saved_tok:
+            try:
+                self.gh.login_with_token(saved_tok, persist=False)
+                self._gh_repos = self.gh.list_repos()
+                owner = cfg.get("active_owner")
+                repo = cfg.get("active_repo")
+                if owner and repo:
+                    self.gh_select_repo(owner, repo)
+                return {"ok": True, "message": f"Restored GitHub session (@{self.gh.user['login']}).", "state": self.get_state()}
+            except GitHubSyncError:
+                self.gh.clear_config()
+        return {"ok": True, "message": "Sandbox mode active.", "state": self.get_state()}
+
+    def gh_login_cli(self):
+        """Logs in automatically using existing `gh auth token` credentials."""
+        tok = GitHubSyncClient.detect_gh_cli_token()
+        if not tok:
+            return {
+                "ok": False,
+                "message": "No GitHub CLI login found. Paste a Personal Access Token instead.",
+                "state": self.get_state(),
+            }
+        return self.gh_login_token(tok)
+
+    def gh_login_token(self, token: str):
+        """Authenticates with a GitHub Personal Access Token and loads repos."""
+        try:
+            user = self.gh.login_with_token(token, persist=True)
+            self._gh_repos = self.gh.list_repos()
+            return {
+                "ok": True,
+                "message": f"Connected to GitHub as @{user['login']} ({len(self._gh_repos)} repos loaded)!",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_logout(self):
+        """Disconnects GitHub account and returns to Local DSA Sandbox."""
+        self.gh.clear_config()
+        self._gh_repos = []
+        self._gh_files = []
+        self._gh_remote_commits = []
+        self._remote_baseline_content = None
+        self.reset()
+        return {"ok": True, "message": "Disconnected GitHub account. Switched to Local Sandbox.", "state": self.get_state()}
+
+    def gh_list_repos(self):
+        """Refreshes repositories from GitHub."""
+        try:
+            self._gh_repos = self.gh.list_repos()
+            return {"ok": True, "message": f"Loaded {len(self._gh_repos)} repositories.", "state": self.get_state()}
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_select_repo(self, owner: str, repo: str):
+        """Links Vision to a specific GitHub repository and loads its branches & files."""
+        try:
+            meta = self.gh.select_repo(owner, repo)
+            branches = self.gh.list_branches(owner, repo)
+            branch_names = [b["name"] for b in branches] or [meta.get("default_branch") or "main"]
+            self._sync_engine_to_github_branches(branch_names, meta.get("default_branch") or "main")
+            self._refresh_remote_branch_view(load_active_file=True)
+            return {
+                "ok": True,
+                "message": f"Linked repo {meta['full_name']} ({len(branch_names)} branches synced).",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_create_repo(self, name: str, description: str = "", private: bool = False):
+        """Creates a new repository directly on GitHub and switches Vision to it."""
+        try:
+            meta = self.gh.create_repo(name=name, description=description, private=private, auto_init=True)
+            self._gh_repos = self.gh.list_repos()
+            branches = self.gh.list_branches(meta["owner"], meta["name"])
+            branch_names = [b["name"] for b in branches] or [meta.get("default_branch") or "main"]
+            self._sync_engine_to_github_branches(branch_names, meta.get("default_branch") or "main")
+            self._refresh_remote_branch_view(load_active_file=True)
+            return {
+                "ok": True,
+                "message": f"Created & linked GitHub repo {meta['full_name']}!",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_open_file(self, path: str):
+        """Loads a file from the active GitHub repo branch into the working buffer."""
+        if not (self.gh.is_connected and self.gh.active_owner):
+            return {"ok": False, "message": "Connect and select a GitHub repo first.", "state": self.get_state()}
+        try:
+            self._load_remote_file_into_buffer(path)
+            return {
+                "ok": True,
+                "message": f"Opened {path} from {self.gh.active_full_name}@{self.engine.branch}.",
+                "state": self.get_state(),
+            }
+        except GitHubSyncError as exc:
+            return {"ok": False, "message": str(exc), "state": self.get_state()}
+
+    def gh_create_file(self, path: str, initial_content: str = ""):
+        """Targets a new file path in the active repo branch for the next commit/push."""
+        clean_path = (path or "").strip().lstrip("/")
+        if not clean_path:
+            return {"ok": False, "message": "File path cannot be empty.", "state": self.get_state()}
+        self.gh.active_file_path = clean_path
+        self.gh.active_file_sha = None
+        self._remote_baseline_content = ""
+        content = initial_content if initial_content else f"# {clean_path}\n"
+        self.engine.write_replace(content, f"Create {clean_path}")
+        return {
+            "ok": True,
+            "message": f"Ready to edit & commit '{clean_path}' to {self.engine.branch}.",
+            "state": self.get_state(),
+        }
+
+    def gh_set_auto_push(self, enabled: bool):
+        self.auto_push_github = bool(enabled)
+        return {
+            "ok": True,
+            "message": f"GitHub Auto-Push {'enabled' if self.auto_push_github else 'disabled (local DSA only)'}.",
+            "state": self.get_state(),
         }
 
     def run_demo(self):
@@ -333,18 +615,18 @@ class VisionBridge:
                 return {"ok": True, "output": "\n".join(lines), "state": self.get_state()}
             elif args.startswith("-d "):
                 target = args[3:].strip()
-                ok, msg = self.engine.delete_branch(target)
-                return {"ok": ok, "output": msg, "state": self.get_state()}
+                res = self.delete_branch(target)
+                return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
             elif args.startswith("-b "):
                 target = args[3:].strip()
-                ok, msg = self.engine.create_branch(target)
-                if ok:
-                    self.engine.checkout_branch(target)
-                    msg = f"Created and switched to branch '{target}'."
-                return {"ok": ok, "output": msg, "state": self.get_state()}
+                res = self.create_branch(target)
+                if res["ok"]:
+                    sw = self.checkout_branch(target)
+                    return {"ok": sw["ok"], "output": f"Created and switched to '{target}'.", "state": sw["state"]}
+                return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
             else:
-                ok, msg = self.engine.create_branch(args)
-                return {"ok": ok, "output": msg, "state": self.get_state()}
+                res = self.create_branch(args)
+                return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
 
         elif cmd == "write":
             if not args:
@@ -374,14 +656,14 @@ class VisionBridge:
         elif cmd == "commit":
             if not args:
                 return {"ok": False, "output": "Usage: commit <message>", "state": self.get_state()}
-            ok, rec, msg = self.engine.commit(args)
-            return {"ok": ok, "output": msg, "state": self.get_state()}
+            res = self.commit(args)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
 
         elif cmd == "checkout":
             if not args:
-                return {"ok": False, "output": "Usage: checkout <commit_hash>", "state": self.get_state()}
-            ok, rec, msg = self.engine.checkout(args)
-            return {"ok": ok, "output": msg, "state": self.get_state()}
+                return {"ok": False, "output": "Usage: checkout <commit_hash|branch>", "state": self.get_state()}
+            res = self.checkout(args)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
 
         elif cmd == "diff":
             return {"ok": True, "output": self.get_diff_text(), "state": self.get_state()}
