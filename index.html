@@ -946,6 +946,46 @@
       font-weight: 900;
       margin-left: 10px;
     }
+    .update-progress-wrap {
+      display: none;
+      width: 140px;
+      height: 10px;
+      background: #FFFFFF;
+      border: 1.5px solid #000;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .update-progress-wrap.show {
+      display: block;
+    }
+    .update-progress-fill {
+      width: 0%;
+      height: 100%;
+      background: #22C55E;
+      transition: width 0.2s ease;
+    }
+    .version-check-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-pill);
+      box-shadow: 1px 1px 0px #000;
+      background: var(--accent-primary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: transform 0.1s;
+    }
+    .version-check-pill:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    body[data-mode="dark"] .version-check-pill {
+      color: #111827;
+      border-color: #30363D;
+    }
   </style>
 </head>
 <body data-theme="yellow-purple">
@@ -954,10 +994,13 @@
   <div id="updateBanner" class="update-banner-bar">
     <div style="display: flex; align-items: center; gap: 8px;">
       <span style="font-size: 14px;">🚀</span>
-      <span><b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v1.2.0</span> is ready for download.</span>
+      <span id="updateBannerText"><b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v1.2.0</span> is ready.</span>
     </div>
-    <div style="display: flex; align-items: center; gap: 6px;">
-      <button id="updateDownloadBtn" class="update-btn-action" onclick="handleDownloadUpdate()">⚡ Update Now</button>
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <div id="updateProgressWrap" class="update-progress-wrap">
+        <div id="updateProgressFill" class="update-progress-fill"></div>
+      </div>
+      <button id="updateDownloadBtn" class="update-btn-action" onclick="handleDownloadUpdate()">⚡ Download & Update</button>
       <button class="update-close-btn" onclick="dismissUpdateBanner()" title="Dismiss">✕</button>
     </div>
   </div>
@@ -977,7 +1020,7 @@
         <button class="branch-new-btn" onclick="handleNewBranch()" title="Create New Branch">+</button>
       </div>
 
-      <span class="badge-pill" style="background: var(--accent-primary);">DSA Engine Ready</span>
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.2.0 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -1291,6 +1334,12 @@
 
       // Diff
       document.getElementById('diffContent').innerHTML = formatDiff(state.diff || 'Working buffer matches HEAD commit snapshot');
+
+      // App Version Pill
+      const verBtn = document.getElementById('versionCheckBtn');
+      if (verBtn && state.appVersion) {
+        verBtn.textContent = `v${state.appVersion} ↻`;
+      }
 
       // Head Badge
       const headShort = state.head ? state.head.substring(0, 8) : 'ROOT';
@@ -1622,27 +1671,116 @@
     });
 
     // =========================================================================
-    // AUTO-UPDATE MECHANISM
+    // AUTO-UPDATE MECHANISM (VS Code / Antigravity In-App Updater)
     // =========================================================================
     let latestUpdateInfo = null;
+    let updateMode = 'idle'; // idle | available | downloading | ready
+    let updatePollTimer = null;
 
-    function checkForUpdatesClient() {
-      if (hasPywebview()) {
-        window.pywebview.api.check_update().then(info => {
-          if (info && info.has_update) {
-            latestUpdateInfo = info;
-            const banner = document.getElementById('updateBanner');
-            const badge = document.getElementById('updateVersionBadge');
-            badge.innerText = `v${info.latest_version}`;
-            banner.classList.add('show');
-            logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
-          }
-        }).catch(() => {});
-      }
+    function checkForUpdatesClient(manual = false) {
+      if (!hasPywebview()) return;
+      const verBtn = document.getElementById('versionCheckBtn');
+      if (manual && verBtn) verBtn.textContent = 'Checking...';
+
+      window.pywebview.api.check_update().then(info => {
+        if (verBtn && info && info.current_version) {
+          verBtn.textContent = `v${info.current_version} ↻`;
+        }
+        if (info && info.has_update) {
+          latestUpdateInfo = info;
+          updateMode = 'available';
+          const banner = document.getElementById('updateBanner');
+          const bannerText = document.getElementById('updateBannerText');
+          const btn = document.getElementById('updateDownloadBtn');
+          bannerText.innerHTML = `<b>New Update Available!</b> Vision <span id="updateVersionBadge" style="background: #FFF; color: #000; border: 1.5px solid #000; padding: 1px 6px; border-radius: 4px;">v${info.latest_version}</span> is ready.`;
+          btn.disabled = false;
+          btn.innerText = info.can_self_update ? '⚡ Download & Update' : '🌐 Get Update';
+          document.getElementById('updateProgressWrap').classList.remove('show');
+          banner.classList.add('show');
+          logTerminal(`[UPDATE] New version v${info.latest_version} is available!`, 'magenta');
+        } else if (manual) {
+          logTerminal(`[UPDATE] You are running the latest version (v${info ? info.current_version : '1.2.0'}).`, 'green');
+        }
+      }).catch(() => {
+        if (manual && verBtn) verBtn.textContent = 'Check Failed ↻';
+      });
+    }
+
+    function pollUpdateProgress() {
+      if (!hasPywebview()) return;
+      window.pywebview.api.get_update_status().then(st => {
+        const bannerText = document.getElementById('updateBannerText');
+        const progressWrap = document.getElementById('updateProgressWrap');
+        const progressFill = document.getElementById('updateProgressFill');
+        const btn = document.getElementById('updateDownloadBtn');
+
+        if (st.status === 'downloading' || st.status === 'extracting') {
+          progressWrap.classList.add('show');
+          progressFill.style.width = `${st.percent || 0}%`;
+          bannerText.innerHTML = `<b>Updating...</b> ${st.message}`;
+          btn.disabled = true;
+          btn.innerText = st.status === 'extracting' ? '📦 Extracting...' : `⬇️ ${st.percent}%`;
+        } else if (st.status === 'ready') {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          updateMode = 'ready';
+          progressWrap.classList.remove('show');
+          bannerText.innerHTML = `<b>Update Downloaded!</b> Vision <b>v${st.version}</b> is ready to install.`;
+          btn.disabled = false;
+          btn.style.background = '#FEF08A';
+          btn.innerText = '🔄 Restart to Update';
+          logTerminal(`[UPDATE] v${st.version} downloaded & staged. Click 'Restart to Update' to apply!`, 'green');
+        } else if (st.status === 'error') {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+          updateMode = 'available';
+          progressWrap.classList.remove('show');
+          bannerText.innerHTML = `<b>Update Warning:</b> ${st.message}`;
+          btn.disabled = false;
+          btn.innerText = '🌐 Open Release';
+          logTerminal(`[UPDATE ERROR] ${st.message}`, 'yellow');
+        }
+      }).catch(() => {});
     }
 
     function handleDownloadUpdate() {
       if (!latestUpdateInfo) return;
+
+      if (updateMode === 'ready' && hasPywebview()) {
+        const btn = document.getElementById('updateDownloadBtn');
+        btn.disabled = true;
+        btn.innerText = '⏳ Restarting...';
+        window.pywebview.api.apply_update_and_restart().then(res => {
+          if (!res || !res.ok) {
+            btn.disabled = false;
+            btn.innerText = '🔄 Retry Restart';
+            logTerminal(`[UPDATE] ${res ? res.message : 'Restart failed'}`, 'yellow');
+          }
+        });
+        return;
+      }
+
+      if (updateMode === 'available' && hasPywebview() && latestUpdateInfo.can_self_update && latestUpdateInfo.direct_zip_url) {
+        updateMode = 'downloading';
+        const btn = document.getElementById('updateDownloadBtn');
+        btn.disabled = true;
+        btn.innerText = '⬇️ Starting...';
+        document.getElementById('updateProgressWrap').classList.add('show');
+
+        window.pywebview.api.start_self_update(latestUpdateInfo.direct_zip_url, latestUpdateInfo.latest_version).then(res => {
+          if (res && res.ok) {
+            if (updatePollTimer) clearInterval(updatePollTimer);
+            updatePollTimer = setInterval(pollUpdateProgress, 250);
+          } else {
+            updateMode = 'available';
+            btn.disabled = false;
+            btn.innerText = '🌐 Open Release';
+            logTerminal(`[UPDATE] ${res ? res.message : 'Could not start update'}`, 'yellow');
+          }
+        });
+        return;
+      }
+
       const targetUrl = latestUpdateInfo.release_url || 'https://github.com/bishalsarkar246800-spec/Vision/releases';
       if (hasPywebview()) {
         window.pywebview.api.open_external_url(targetUrl);
@@ -1664,7 +1802,7 @@
       if (window.pywebview && window.pywebview.api) {
         window.pywebview.api.get_state().then(renderUI);
         // Automatically check for new updates on launch
-        setTimeout(checkForUpdatesClient, 1200);
+        setTimeout(() => checkForUpdatesClient(false), 1200);
       }
     });
   </script>
