@@ -165,9 +165,11 @@ class VisionBridge:
         # Commit Log
         commits_list = []
         for c in self.engine.get_commit_log():
+            mp = getattr(c, 'merge_parent_id', None)
             commits_list.append({
                 "id": c.commit_id,
                 "parent": c.parent_id or "ROOT",
+                "mergeParent": mp[:8] if mp else None,
                 "message": c.message,
                 "author": c.author,
                 "date": c.timestamp,
@@ -207,6 +209,31 @@ class VisionBridge:
                 "active": b[2]
             })
 
+        # Pending 3-Way Merge / Conflict Resolver State
+        pending = getattr(self.engine, '_pending_merge', None)
+        pending_merge_data = None
+        if pending is not None:
+            parsed_conflicts = self.engine.parse_buffer_conflicts()
+            pending_merge_data = {
+                "sourceBranch": pending.source_branch,
+                "targetBranch": pending.target_branch,
+                "baseCommit": pending.base_commit_id[:8] if pending.base_commit_id else "ROOT",
+                "conflicts": [
+                    {
+                        "index": idx,
+                        "id": c.conflict_id,
+                        "oursLabel": c.ours_label,
+                        "theirsLabel": c.theirs_label,
+                        "baseText": "\n".join(c.base_lines),
+                        "oursText": "\n".join(c.ours_lines),
+                        "theirsText": "\n".join(c.theirs_lines),
+                        "startLine": c.start_line,
+                        "endLine": c.end_line,
+                    }
+                    for idx, c in enumerate(parsed_conflicts)
+                ],
+            }
+
         return {
             "appVersion": APP_VERSION,
             "isFrozen": bool(getattr(sys, 'frozen', False)),
@@ -215,6 +242,7 @@ class VisionBridge:
             "head": self.engine.head_commit_id,
             "branch": self.engine.branch,
             "branches": branches_list,
+            "pendingMerge": pending_merge_data,
             "undoStack": undo_list,
             "redoStack": redo_list,
             "stagingQueue": staging_list,
@@ -381,6 +409,151 @@ class VisionBridge:
             "ok": ok,
             "message": msg,
             "state": self.get_state()
+        }
+
+    def merge_branch(self, source_branch: str):
+        """
+        Runs 3-way branch merge (`source_branch` -> active branch) using DAG LCA.
+        Automatically syncs with GitHub when connected to a remote repo.
+        """
+        clean_src = (source_branch or "").strip()
+        # Handle pure-remote GitHub branch merges when no local DSA commit exists on source_branch
+        if (
+            self.gh.is_connected
+            and self.gh.active_owner
+            and self.engine._branch_table.contains(clean_src)
+            and self.engine._branch_table.get(clean_src) is None
+            and self.engine._pending_merge is None
+        ):
+            owner = self.gh.active_owner
+            repo = self.gh.active_repo
+            target_branch = self.engine.branch
+            try:
+                gh_res = self.gh.merge_branches(owner, repo, base_branch=target_branch, head_branch=clean_src)
+                if gh_res["status"] == "up_to_date":
+                    return {"ok": True, "status": "up_to_date", "message": f"Already up to date with '{clean_src}' on GitHub.", "state": self.get_state()}
+                if gh_res["status"] == "merged":
+                    self._refresh_remote_branch_view(load_active_file=True)
+                    sha_s = (gh_res.get("sha") or "")[:7]
+                    return {"ok": True, "status": "clean", "message": f"Merged '{clean_src}' into '{target_branch}' on GitHub ({sha_s})!", "state": self.get_state()}
+
+                # GitHub reported 409 conflict: perform 3-way merge locally on active file so user can resolve visually!
+                if self.gh.active_file_path:
+                    fpath = self.gh.active_file_path
+                    ours_text = self.engine.working_buffer
+                    theirs_obj = self.gh.get_file_content(owner, repo, fpath, clean_src)
+                    theirs_text = theirs_obj["content"]
+                    base_sha = self.gh.get_compare_merge_base(owner, repo, target_branch, clean_src)
+                    base_text = ""
+                    if base_sha:
+                        try:
+                            base_text = self.gh.get_file_content(owner, repo, fpath, base_sha)["content"]
+                        except GitHubSyncError:
+                            base_text = ""
+                    # Re-restore active_file_sha for target_branch
+                    try:
+                        self.gh.get_file_content(owner, repo, fpath, target_branch)
+                    except GitHubSyncError:
+                        pass
+
+                    merged_text, conflicts = self.engine.three_way_merge(
+                        base_text=base_text,
+                        ours_text=ours_text,
+                        theirs_text=theirs_text,
+                        ours_label=target_branch,
+                        theirs_label=clean_src,
+                    )
+                    if conflicts:
+                        from version_engine import PendingMerge
+                        self.engine._pending_merge = PendingMerge(
+                            source_branch=clean_src,
+                            target_branch=target_branch,
+                            base_commit_id=base_sha,
+                            ours_commit_id=self.engine._head_commit_id,
+                            theirs_commit_id=base_sha or "REMOTE",
+                            pre_merge_buffer=ours_text,
+                            conflicts=conflicts,
+                        )
+                        self.engine.rollback_engine.set_buffer_direct(
+                            content=merged_text,
+                            op_type=OperationType.MERGE,
+                            description=f"GitHub merge conflict: '{clean_src}' -> '{target_branch}'",
+                        )
+                        return {
+                            "ok": False,
+                            "status": "conflict",
+                            "message": f"CONFLICT: {len(conflicts)} conflict(s) merging '{clean_src}' into '{target_branch}'. Resolve & Complete Merge to push to GitHub.",
+                            "state": self.get_state(),
+                        }
+                return {"ok": False, "status": "conflict", "message": gh_res.get("message", "Merge conflict on GitHub."), "state": self.get_state()}
+            except GitHubSyncError as exc:
+                return {"ok": False, "status": "error", "message": str(exc), "state": self.get_state()}
+
+        ok, res, msg = self.engine.merge(clean_src)
+        if ok and res.status in ("clean", "fast_forward") and self.gh.is_connected and self.gh.active_owner and self.auto_push_github:
+            target_file = self.gh.active_file_path or "vision_snapshot.txt"
+            try:
+                push_res = self.gh.push_file_commit(
+                    owner=self.gh.active_owner,
+                    repo=self.gh.active_repo,
+                    path=target_file,
+                    branch=self.engine.branch,
+                    content=self.engine.working_buffer,
+                    message=f"Merge branch '{clean_src}' into '{self.engine.branch}'",
+                    sha=self.gh.active_file_sha,
+                )
+                self._remote_baseline_content = self.engine.working_buffer
+                self._refresh_remote_branch_view(load_active_file=False)
+                msg = f"{msg} | Synced to GitHub ({(push_res.get('sha') or '')[:7]})"
+            except GitHubSyncError as exc:
+                msg = f"{msg} | GitHub sync warning: {exc}"
+        return {
+            "ok": ok,
+            "status": res.status,
+            "message": msg,
+            "state": self.get_state(),
+        }
+
+    def resolve_conflict(self, conflict_index: int, choice: str):
+        ok, msg = self.engine.resolve_conflict(int(conflict_index), choice)
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state(),
+        }
+
+    def complete_merge(self, message: str = ""):
+        clean_msg = (message or "").strip() or None
+        ok, rec, msg = self.engine.complete_merge(clean_msg)
+        if ok and self.gh.is_connected and self.gh.active_owner and self.auto_push_github:
+            target_file = self.gh.active_file_path or "vision_snapshot.txt"
+            try:
+                push_res = self.gh.push_file_commit(
+                    owner=self.gh.active_owner,
+                    repo=self.gh.active_repo,
+                    path=target_file,
+                    branch=self.engine.branch,
+                    content=self.engine.working_buffer,
+                    message=rec.message if rec else (clean_msg or "Complete 3-way merge"),
+                    sha=self.gh.active_file_sha,
+                )
+                self._remote_baseline_content = self.engine.working_buffer
+                self._refresh_remote_branch_view(load_active_file=False)
+                msg = f"{msg} | Pushed resolved merge to GitHub ({(push_res.get('sha') or '')[:7]})"
+            except GitHubSyncError as exc:
+                msg = f"{msg} | GitHub push warning: {exc}"
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state(),
+        }
+
+    def abort_merge(self):
+        ok, msg = self.engine.abort_merge()
+        return {
+            "ok": ok,
+            "message": msg,
+            "state": self.get_state(),
         }
 
     # -------------------------------------------------------------------------
@@ -601,8 +774,20 @@ class VisionBridge:
         args = parts[1].strip() if len(parts) > 1 else ""
 
         if cmd == "help":
-            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, log, diff, clear, reset, status"
+            out = "Available: write <text>, append <text>, undo, redo, stage, commit <msg>, branch [name], checkout <hash|branch>, merge <branch|--continue|--abort>, log, diff, clear, reset, status"
             return {"ok": True, "output": out, "state": self.get_state()}
+
+        elif cmd == "merge":
+            if not args:
+                return {"ok": False, "output": "Usage: merge <branch> | merge --continue | merge --abort", "state": self.get_state()}
+            if args == "--abort":
+                res = self.abort_merge()
+                return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
+            if args == "--continue":
+                res = self.complete_merge()
+                return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
+            res = self.merge_branch(args)
+            return {"ok": res["ok"], "output": res["message"], "state": res["state"]}
 
         elif cmd == "branch" or cmd == "branches":
             if not args:

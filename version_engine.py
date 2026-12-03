@@ -107,6 +107,7 @@ class OperationType:
     DELETE_LINE = "DELETE_LINE"
     CLEAR = "CLEAR"
     CHECKOUT = "CHECKOUT"
+    MERGE = "MERGE"
 
 
 class TransactionRecord:
@@ -454,6 +455,7 @@ class CommitRecord:
     __slots__ = (
         'commit_id',
         'parent_id',
+        'merge_parent_id',
         'blob_hash',
         'message',
         'author',
@@ -468,9 +470,11 @@ class CommitRecord:
     def __init__(self, commit_id: str, parent_id: Optional[str], blob_hash: str,
                  message: str, author: str, staged_lsn: int,
                  is_deduplicated: bool, byte_size: int, seq_num: int,
-                 branch_name: str = "main") -> None:
+                 branch_name: str = "main",
+                 merge_parent_id: Optional[str] = None) -> None:
         self.commit_id: str = commit_id
         self.parent_id: Optional[str] = parent_id
+        self.merge_parent_id: Optional[str] = merge_parent_id
         self.blob_hash: str = blob_hash
         self.message: str = message
         self.author: str = author
@@ -483,9 +487,92 @@ class CommitRecord:
 
     def __repr__(self) -> str:
         parent_str = self.parent_id[:8] if self.parent_id else "ROOT"
+        if self.merge_parent_id:
+            parent_str = f"{parent_str}+{self.merge_parent_id[:8]}"
         dedup_flag = " [DEDUP]" if self.is_deduplicated else ""
         return (f"Commit {self.commit_id[:10]} (Parent:{parent_str}){dedup_flag}: "
                 f"\"{self.message}\" by {self.author} at {self.timestamp}")
+
+
+class MergeConflict:
+    """Represents one 3-way conflict hunk detected during branch merge."""
+    __slots__ = (
+        'conflict_id',
+        'ours_label',
+        'theirs_label',
+        'base_lines',
+        'ours_lines',
+        'theirs_lines',
+        'start_line',
+        'end_line',
+    )
+
+    def __init__(self, conflict_id: int, ours_label: str, theirs_label: str,
+                 base_lines: List[str], ours_lines: List[str],
+                 theirs_lines: List[str], start_line: int = 0, end_line: int = 0) -> None:
+        self.conflict_id: int = conflict_id
+        self.ours_label: str = ours_label
+        self.theirs_label: str = theirs_label
+        self.base_lines: List[str] = list(base_lines)
+        self.ours_lines: List[str] = list(ours_lines)
+        self.theirs_lines: List[str] = list(theirs_lines)
+        self.start_line: int = start_line
+        self.end_line: int = end_line
+
+
+class MergeResult:
+    """Result object returned by 3-way branch merge operations."""
+    __slots__ = (
+        'status',
+        'merged_text',
+        'conflicts',
+        'base_commit_id',
+        'ours_commit_id',
+        'theirs_commit_id',
+        'commit_record',
+        'message',
+    )
+
+    def __init__(self, status: str, merged_text: str,
+                 conflicts: Optional[List[MergeConflict]] = None,
+                 base_commit_id: Optional[str] = None,
+                 ours_commit_id: Optional[str] = None,
+                 theirs_commit_id: Optional[str] = None,
+                 commit_record: Optional[CommitRecord] = None,
+                 message: str = "") -> None:
+        self.status: str = status  # up_to_date | fast_forward | clean | conflict | error
+        self.merged_text: str = merged_text
+        self.conflicts: List[MergeConflict] = conflicts if conflicts is not None else []
+        self.base_commit_id: Optional[str] = base_commit_id
+        self.ours_commit_id: Optional[str] = ours_commit_id
+        self.theirs_commit_id: Optional[str] = theirs_commit_id
+        self.commit_record: Optional[CommitRecord] = commit_record
+        self.message: str = message
+
+
+class PendingMerge:
+    """Tracks an in-progress merge awaiting conflict resolution."""
+    __slots__ = (
+        'source_branch',
+        'target_branch',
+        'base_commit_id',
+        'ours_commit_id',
+        'theirs_commit_id',
+        'pre_merge_buffer',
+        'base_lookup_conflicts',
+    )
+
+    def __init__(self, source_branch: str, target_branch: str,
+                 base_commit_id: Optional[str], ours_commit_id: Optional[str],
+                 theirs_commit_id: str, pre_merge_buffer: str,
+                 conflicts: List[MergeConflict]) -> None:
+        self.source_branch: str = source_branch
+        self.target_branch: str = target_branch
+        self.base_commit_id: Optional[str] = base_commit_id
+        self.ours_commit_id: Optional[str] = ours_commit_id
+        self.theirs_commit_id: str = theirs_commit_id
+        self.pre_merge_buffer: str = pre_merge_buffer
+        self.base_lookup_conflicts: List[MergeConflict] = list(conflicts)
 
 
 # =============================================================================
@@ -520,6 +607,7 @@ class VersionControlEngine:
         self._branch_table: HashTable = HashTable(initial_capacity=16)
         self._branch_names: List[str] = ["main"]
         self._branch_table.put("main", None)
+        self._pending_merge: Optional[PendingMerge] = None
 
     @property
     def branch(self) -> str:
@@ -795,6 +883,594 @@ class VersionControlEngine:
         )
         self._head_commit_id = target_commit.commit_id
         return True, target_commit, f"Checked out commit {target_commit.commit_id[:10]} (HEAD detached to this commit)."
+
+    # -------------------------------------------------------------------------
+    # Git Merge & 3-Way Conflict Resolution (Pure DSA: Queue + HashTable + LCS)
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _lcs_anchors(base_lines: List[str], side_lines: List[str]) -> List[Tuple[int, int]]:
+        """
+        Computes Longest Common Subsequence line alignments between `base_lines`
+        and `side_lines` using pure 2D dynamic programming (zero built-in dicts/sets).
+        Returns ordered matching pairs [(base_idx, side_idx), ...].
+        """
+        n = len(base_lines)
+        m = len(side_lines)
+        dp: List[List[int]] = [[0] * (m + 1) for _ in range(n + 1)]
+
+        for i in range(n - 1, -1, -1):
+            bi = base_lines[i]
+            row_i = dp[i]
+            row_next = dp[i + 1]
+            for j in range(m - 1, -1, -1):
+                if bi == side_lines[j]:
+                    row_i[j] = 1 + row_next[j + 1]
+                else:
+                    a = row_next[j]
+                    b = row_i[j + 1]
+                    row_i[j] = a if a >= b else b
+
+        anchors: List[Tuple[int, int]] = []
+        i, j = 0, 0
+        while i < n and j < m:
+            if base_lines[i] == side_lines[j]:
+                anchors.append((i, j))
+                i += 1
+                j += 1
+            elif dp[i + 1][j] >= dp[i][j + 1]:
+                i += 1
+            else:
+                j += 1
+        return anchors
+
+    @classmethod
+    def _build_side_chunks(cls, base_lines: List[str], side_lines: List[str]) -> List[Tuple[str, int, int, int, int]]:
+        """
+        Converts LCS anchors into ordered alignment blocks:
+        ('equal' | 'diff', base_lo, base_hi, side_lo, side_hi).
+        """
+        anchors = cls._lcs_anchors(base_lines, side_lines)
+        anchors.append((len(base_lines), len(side_lines)))
+
+        blocks: List[Tuple[str, int, int, int, int]] = []
+        b_cur = 0
+        s_cur = 0
+        for b_match, s_match in anchors:
+            if b_cur < b_match or s_cur < s_match:
+                blocks.append(('diff', b_cur, b_match, s_cur, s_match))
+            if b_match < len(base_lines):
+                # Coalesce contiguous equal matches into one equal run when possible
+                if blocks and blocks[-1][0] == 'equal' and blocks[-1][2] == b_match and blocks[-1][4] == s_match:
+                    prev = blocks[-1]
+                    blocks[-1] = ('equal', prev[1], b_match + 1, prev[3], s_match + 1)
+                else:
+                    blocks.append(('equal', b_match, b_match + 1, s_match, s_match + 1))
+            b_cur = b_match + 1
+            s_cur = s_match + 1
+        return blocks
+
+    @staticmethod
+    def _side_slice_for_base_range(
+        blocks: List[Tuple[str, int, int, int, int]],
+        side_lines: List[str],
+        b_lo: int,
+        b_hi: int,
+        include_edge_inserts_at_lo: bool = True,
+        include_edge_inserts_at_hi: bool = True,
+    ) -> List[str]:
+        """Reconstructs `side_lines` mapped to base index range [b_lo, b_hi)."""
+        out: List[str] = []
+        for tag, blk_b0, blk_b1, blk_s0, blk_s1 in blocks:
+            if tag == 'equal':
+                overlap_0 = b_lo if b_lo > blk_b0 else blk_b0
+                overlap_1 = b_hi if b_hi < blk_b1 else blk_b1
+                if overlap_0 < overlap_1:
+                    s_off0 = blk_s0 + (overlap_0 - blk_b0)
+                    s_off1 = blk_s0 + (overlap_1 - blk_b0)
+                    out.extend(side_lines[s_off0:s_off1])
+            else:
+                if blk_b0 == blk_b1:
+                    # Pure insertion at base index blk_b0
+                    if b_lo < blk_b0 < b_hi:
+                        out.extend(side_lines[blk_s0:blk_s1])
+                    elif blk_b0 == b_lo and include_edge_inserts_at_lo:
+                        out.extend(side_lines[blk_s0:blk_s1])
+                    elif blk_b0 == b_hi and include_edge_inserts_at_hi and b_lo != b_hi:
+                        out.extend(side_lines[blk_s0:blk_s1])
+                else:
+                    # Replacement / deletion block overlapping [b_lo, b_hi)
+                    if blk_b0 < b_hi and blk_b1 > b_lo:
+                        out.extend(side_lines[blk_s0:blk_s1])
+        return out
+
+    @classmethod
+    def three_way_merge(
+        cls,
+        base_text: str,
+        ours_text: str,
+        theirs_text: str,
+        ours_label: str = "HEAD",
+        theirs_label: str = "incoming",
+    ) -> Tuple[str, List[MergeConflict]]:
+        """
+        Performs a pure-Python LCS diff3 merge across (base, ours, theirs).
+        Returns (merged_text, list_of_MergeConflict).
+        """
+        if ours_text == theirs_text:
+            return ours_text, []
+        if ours_text == base_text:
+            return theirs_text, []
+        if theirs_text == base_text:
+            return ours_text, []
+
+        base_lines = base_text.split('\n') if base_text != "" else []
+        ours_lines = ours_text.split('\n') if ours_text != "" else []
+        theirs_lines = theirs_text.split('\n') if theirs_text != "" else []
+
+        ours_blocks = cls._build_side_chunks(base_lines, ours_lines)
+        theirs_blocks = cls._build_side_chunks(base_lines, theirs_lines)
+
+        n = len(base_lines)
+        # Mark every base index 0..n-1 and every inter-line gap 0..n that changed in ours or theirs
+        ours_line_changed = [False] * n
+        theirs_line_changed = [False] * n
+        ours_gap_changed = [False] * (n + 1)
+        theirs_gap_changed = [False] * (n + 1)
+
+        for tag, b0, b1, s0, s1 in ours_blocks:
+            if tag == 'diff':
+                if b0 == b1:
+                    ours_gap_changed[b0] = True
+                else:
+                    for k in range(b0, b1):
+                        ours_line_changed[k] = True
+        for tag, b0, b1, s0, s1 in theirs_blocks:
+            if tag == 'diff':
+                if b0 == b1:
+                    theirs_gap_changed[b0] = True
+                else:
+                    for k in range(b0, b1):
+                        theirs_line_changed[k] = True
+
+        # Helper to fetch pure insertions at gap g without duplicating across adjacent line runs
+        def get_gap_insert(blocks, side_lines, gap_idx: int) -> List[str]:
+            res: List[str] = []
+            for tag, b0, b1, s0, s1 in blocks:
+                if tag == 'diff' and b0 == b1 == gap_idx:
+                    res.extend(side_lines[s0:s1])
+            return res
+
+        # Expand overlapping change spans across base [0..n) + gap slots
+        # Represent timeline as interleaved gaps and lines, merging adjacent active spans
+        changed_span_flags: List[bool] = [False] * (2 * n + 1)
+        for g in range(n + 1):
+            if ours_gap_changed[g] or theirs_gap_changed[g]:
+                changed_span_flags[2 * g] = True
+        for k in range(n):
+            if ours_line_changed[k] or theirs_line_changed[k]:
+                changed_span_flags[2 * k + 1] = True
+
+        # Also map each side diff span [b0, b1) so contiguous diffs on one side stay grouped together
+        def mark_grouped_diffs(blocks):
+            for tag, b0, b1, s0, s1 in blocks:
+                if tag == 'diff' and b0 < b1:
+                    for slot in range(2 * b0 + 1, 2 * b1):
+                        changed_span_flags[slot] = True
+
+        mark_grouped_diffs(ours_blocks)
+        mark_grouped_diffs(theirs_blocks)
+
+        merged_lines: List[str] = []
+        conflicts: List[MergeConflict] = []
+        idx = 0
+        total_slots = 2 * n + 1
+
+        while idx < total_slots:
+            if not changed_span_flags[idx]:
+                # Unchanged slot: only odd slots hold an actual base line
+                if idx % 2 == 1:
+                    merged_lines.append(base_lines[(idx - 1) // 2])
+                idx += 1
+                continue
+
+            # Contiguous changed span [span_start .. span_end)
+            span_start = idx
+            while idx < total_slots and changed_span_flags[idx]:
+                idx += 1
+            span_end = idx
+
+            # Compute exact base index bounds covered by this slot span
+            # Even slot 2*g corresponds to gap before base[g]; odd slot 2*k+1 corresponds to base[k]
+            b_lo = span_start // 2
+            b_hi = (span_end) // 2
+            inc_lo = (span_start % 2 == 0)
+            inc_hi = (span_end % 2 == 1)
+
+            base_chunk = base_lines[b_lo:b_hi]
+            if b_lo == b_hi and span_start % 2 == 0:
+                gap_pos = span_start // 2
+                ours_chunk = get_gap_insert(ours_blocks, ours_lines, gap_pos)
+                theirs_chunk = get_gap_insert(theirs_blocks, theirs_lines, gap_pos)
+            else:
+                ours_chunk = cls._side_slice_for_base_range(
+                    ours_blocks, ours_lines, b_lo, b_hi, inc_lo, inc_hi
+                )
+                theirs_chunk = cls._side_slice_for_base_range(
+                    theirs_blocks, theirs_lines, b_lo, b_hi, inc_lo, inc_hi
+                )
+
+            if ours_chunk == theirs_chunk:
+                merged_lines.extend(ours_chunk)
+            elif ours_chunk == base_chunk:
+                merged_lines.extend(theirs_chunk)
+            elif theirs_chunk == base_chunk:
+                merged_lines.extend(ours_chunk)
+            else:
+                start_ln = len(merged_lines) + 1
+                merged_lines.append(f"<<<<<<< HEAD ({ours_label})")
+                merged_lines.extend(ours_chunk)
+                merged_lines.append("=======")
+                merged_lines.extend(theirs_chunk)
+                merged_lines.append(f">>>>>>> {theirs_label}")
+                end_ln = len(merged_lines)
+                conflicts.append(
+                    MergeConflict(
+                        conflict_id=len(conflicts) + 1,
+                        ours_label=ours_label,
+                        theirs_label=theirs_label,
+                        base_lines=base_chunk,
+                        ours_lines=ours_chunk,
+                        theirs_lines=theirs_chunk,
+                        start_line=start_ln,
+                        end_line=end_ln,
+                    )
+                )
+
+        return "\n".join(merged_lines), conflicts
+
+    def _collect_ancestors(self, start_commit_id: Optional[str]) -> HashTable:
+        """
+        Walks commit DAG upward via BFS using custom Queue & HashTable.
+        Returns HashTable mapping commit_id -> distance from start_commit_id.
+        """
+        ancestors = HashTable(initial_capacity=32)
+        if not start_commit_id:
+            return ancestors
+
+        q = Queue()
+        q.enqueue((start_commit_id, 0))
+        ancestors.put(start_commit_id, 0)
+
+        while not q.is_empty():
+            cid, dist = q.dequeue()
+            rec = self.get_commit_by_id(cid)
+            if rec is None:
+                continue
+            for p_id in (rec.parent_id, rec.merge_parent_id):
+                if p_id and not ancestors.contains(p_id):
+                    ancestors.put(p_id, dist + 1)
+                    q.enqueue((p_id, dist + 1))
+        return ancestors
+
+    def _find_merge_base(self, commit_a: Optional[str], commit_b: Optional[str]) -> Optional[str]:
+        """
+        Finds the Lowest Common Ancestor (Merge Base) of two commit IDs in the DAG
+        using custom Queue + HashTable (BFS).
+        """
+        if not commit_a or not commit_b:
+            return None
+        if commit_a == commit_b:
+            return commit_a
+
+        ancestors_a = self._collect_ancestors(commit_a)
+        visited_b = HashTable(initial_capacity=32)
+        q = Queue()
+        q.enqueue(commit_b)
+        visited_b.put(commit_b, True)
+
+        while not q.is_empty():
+            cid = q.dequeue()
+            if ancestors_a.contains(cid):
+                return cid
+            rec = self.get_commit_by_id(cid)
+            if rec is None:
+                continue
+            for p_id in (rec.parent_id, rec.merge_parent_id):
+                if p_id and not visited_b.contains(p_id):
+                    visited_b.put(p_id, True)
+                    q.enqueue(p_id)
+        return None
+
+    def _create_merge_commit(self, payload: str, message: str, theirs_commit_id: str) -> CommitRecord:
+        """Creates a 2-parent merge commit in CAS & Commit Graph and advances active branch."""
+        self._commit_seq += 1
+        timestamp_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        parent_str = self._head_commit_id if self._head_commit_id else "ROOT"
+        commit_seed = (
+            f"merge:{self._commit_seq}|p1:{parent_str}|p2:{theirs_commit_id}|"
+            f"msg:{message}|author:{self.author}|ts:{timestamp_str}"
+        )
+        commit_id = compute_content_fingerprint(commit_seed)
+        blob, was_deduplicated = self.cas_storage.store_payload(payload, commit_id)
+
+        self.staging_buffer._lsn_counter += 1
+        commit_record = CommitRecord(
+            commit_id=commit_id,
+            parent_id=self._head_commit_id,
+            merge_parent_id=theirs_commit_id,
+            blob_hash=blob.fingerprint,
+            message=message,
+            author=self.author,
+            staged_lsn=self.staging_buffer._lsn_counter,
+            is_deduplicated=was_deduplicated,
+            byte_size=blob.byte_size,
+            seq_num=self._commit_seq,
+            branch_name=self.current_branch,
+        )
+        self._commit_table.put(commit_id, commit_record)
+        self._commit_history_list.append(commit_record)
+        self._head_commit_id = commit_id
+        self._branch_table.put(self.current_branch, commit_id)
+        return commit_record
+
+    def merge(self, source_branch: str, commit_message: Optional[str] = None) -> Tuple[bool, MergeResult, str]:
+        """
+        Merges `source_branch` into the current active branch using DAG LCA and 3-way merge.
+        Supports:
+          - Up-to-date detection
+          - Fast-forward merge
+          - Clean 3-way auto-merge (2-parent merge commit)
+          - Conflict detection with structured markers + pending conflict resolution state
+        """
+        source_branch = (source_branch or "").strip()
+        if self._pending_merge is not None:
+            msg = f"Merge already in progress (merging '{self._pending_merge.source_branch}'). Complete or abort it first."
+            return False, MergeResult("error", self.working_buffer, message=msg), msg
+        if not source_branch:
+            msg = "Source branch name cannot be empty."
+            return False, MergeResult("error", self.working_buffer, message=msg), msg
+        if source_branch == self.current_branch:
+            msg = f"Cannot merge branch '{source_branch}' into itself."
+            return False, MergeResult("error", self.working_buffer, message=msg), msg
+        if not self._branch_table.contains(source_branch):
+            msg = f"Branch '{source_branch}' does not exist."
+            return False, MergeResult("error", self.working_buffer, message=msg), msg
+
+        ours_id = self._head_commit_id
+        theirs_id = self._branch_table.get(source_branch)
+
+        if theirs_id is None:
+            msg = f"Branch '{source_branch}' has no commits yet — nothing to merge."
+            return True, MergeResult("up_to_date", self.working_buffer, message=msg), msg
+
+        theirs_commit = self.get_commit_by_id(theirs_id)
+        theirs_text = self.cas_storage.retrieve_payload(theirs_commit.blob_hash) if theirs_commit else ""
+        if theirs_text is None:
+            theirs_text = ""
+
+        # Case 1: Current branch has no commits yet -> Fast-forward to source_branch
+        if ours_id is None:
+            self._head_commit_id = theirs_id
+            self._branch_table.put(self.current_branch, theirs_id)
+            self.rollback_engine.set_buffer_direct(
+                content=theirs_text,
+                op_type=OperationType.MERGE,
+                description=f"Fast-forward merge '{source_branch}' into '{self.current_branch}'",
+            )
+            msg = f"Fast-forward merged '{source_branch}' into '{self.current_branch}' ({theirs_id[:10]})."
+            return True, MergeResult("fast_forward", theirs_text, ours_commit_id=None, theirs_commit_id=theirs_id, message=msg), msg
+
+        ours_commit = self.get_commit_by_id(ours_id)
+        ours_text = self.cas_storage.retrieve_payload(ours_commit.blob_hash) if ours_commit else ""
+        if ours_text is None:
+            ours_text = ""
+
+        if self.working_buffer != ours_text:
+            msg = "Uncommitted changes in active buffer would be overwritten by merge. Stage & commit or reset first."
+            return False, MergeResult("error", self.working_buffer, message=msg), msg
+
+        if ours_id == theirs_id:
+            msg = f"Already up to date with '{source_branch}'."
+            return True, MergeResult("up_to_date", ours_text, base_commit_id=ours_id, ours_commit_id=ours_id, theirs_commit_id=theirs_id, message=msg), msg
+
+        base_id = self._find_merge_base(ours_id, theirs_id)
+
+        # Case 2: source_branch is already an ancestor of current branch -> Already up to date
+        if base_id == theirs_id:
+            msg = f"Already up to date — '{source_branch}' is already merged into '{self.current_branch}'."
+            return True, MergeResult("up_to_date", ours_text, base_commit_id=base_id, ours_commit_id=ours_id, theirs_commit_id=theirs_id, message=msg), msg
+
+        # Case 3: current branch is a direct ancestor of source_branch -> Fast-forward
+        if base_id == ours_id:
+            self._head_commit_id = theirs_id
+            self._branch_table.put(self.current_branch, theirs_id)
+            self.rollback_engine.set_buffer_direct(
+                content=theirs_text,
+                op_type=OperationType.MERGE,
+                description=f"Fast-forward merge '{source_branch}' into '{self.current_branch}'",
+            )
+            msg = f"Fast-forward merged '{source_branch}' into '{self.current_branch}' ({ours_id[:8]} -> {theirs_id[:8]})."
+            return True, MergeResult("fast_forward", theirs_text, base_commit_id=base_id, ours_commit_id=ours_id, theirs_commit_id=theirs_id, message=msg), msg
+
+        # Case 4: True Divergent Branches -> Compute 3-Way Merge against Merge Base
+        base_text = ""
+        if base_id:
+            base_commit = self.get_commit_by_id(base_id)
+            if base_commit:
+                retrieved = self.cas_storage.retrieve_payload(base_commit.blob_hash)
+                base_text = retrieved if retrieved is not None else ""
+
+        merged_text, conflicts = self.three_way_merge(
+            base_text=base_text,
+            ours_text=ours_text,
+            theirs_text=theirs_text,
+            ours_label=self.current_branch,
+            theirs_label=source_branch,
+        )
+
+        if not conflicts:
+            merge_msg = commit_message or f"Merge branch '{source_branch}' into '{self.current_branch}'"
+            self.rollback_engine.set_buffer_direct(
+                content=merged_text,
+                op_type=OperationType.MERGE,
+                description=merge_msg,
+            )
+            rec = self._create_merge_commit(merged_text, merge_msg, theirs_id)
+            msg = (
+                f"Auto-merged '{source_branch}' into '{self.current_branch}' cleanly "
+                f"(Merge Commit {rec.commit_id[:10]})."
+            )
+            return True, MergeResult(
+                "clean", merged_text, [], base_id, ours_id, theirs_id, rec, msg
+            ), msg
+
+        # Conflicts detected: populate buffer with conflict markers and enter pending merge state
+        self._pending_merge = PendingMerge(
+            source_branch=source_branch,
+            target_branch=self.current_branch,
+            base_commit_id=base_id,
+            ours_commit_id=ours_id,
+            theirs_commit_id=theirs_id,
+            pre_merge_buffer=ours_text,
+            conflicts=conflicts,
+        )
+        self.rollback_engine.set_buffer_direct(
+            content=merged_text,
+            op_type=OperationType.MERGE,
+            description=f"Merge conflict: '{source_branch}' -> '{self.current_branch}'",
+        )
+        msg = (
+            f"CONFLICT: {len(conflicts)} merge conflict(s) between '{self.current_branch}' and '{source_branch}'. "
+            f"Resolve conflicts and run 'merge --continue' (or Complete Merge)."
+        )
+        return False, MergeResult(
+            "conflict", merged_text, conflicts, base_id, ours_id, theirs_id, None, msg
+        ), msg
+
+    def parse_buffer_conflicts(self) -> List[MergeConflict]:
+        """Scans the active working buffer for unresolved 3-way conflict marker blocks."""
+        lines = self.working_buffer.split('\n') if self.working_buffer else []
+        conflicts: List[MergeConflict] = []
+        i = 0
+        ours_label = self._pending_merge.target_branch if self._pending_merge else self.current_branch
+        theirs_label = self._pending_merge.source_branch if self._pending_merge else "incoming"
+
+        while i < len(lines):
+            if lines[i].startswith("<<<<<<<"):
+                start_idx = i
+                i += 1
+                ours_blk: List[str] = []
+                theirs_blk: List[str] = []
+                sep_found = False
+                end_found = False
+                while i < len(lines):
+                    if lines[i].startswith("=======") and not sep_found:
+                        sep_found = True
+                        i += 1
+                        continue
+                    if lines[i].startswith(">>>>>>>") and sep_found:
+                        end_found = True
+                        break
+                    if not sep_found:
+                        ours_blk.append(lines[i])
+                    else:
+                        theirs_blk.append(lines[i])
+                    i += 1
+                if end_found:
+                    c_id = len(conflicts) + 1
+                    base_blk: List[str] = []
+                    if self._pending_merge:
+                        for orig in self._pending_merge.base_lookup_conflicts:
+                            if orig.ours_lines == ours_blk and orig.theirs_lines == theirs_blk:
+                                base_blk = list(orig.base_lines)
+                                break
+                    conflicts.append(
+                        MergeConflict(
+                            conflict_id=c_id,
+                            ours_label=ours_label,
+                            theirs_label=theirs_label,
+                            base_lines=base_blk,
+                            ours_lines=ours_blk,
+                            theirs_lines=theirs_blk,
+                            start_line=start_idx + 1,
+                            end_line=i + 1,
+                        )
+                    )
+            i += 1
+        return conflicts
+
+    def resolve_conflict(self, conflict_index: int, choice: str) -> Tuple[bool, str]:
+        """
+        Resolves the `conflict_index` (0-based) conflict block in the active buffer.
+        `choice` must be 'ours', 'theirs', or 'both'.
+        """
+        if choice not in ("ours", "theirs", "both"):
+            return False, f"Invalid resolution choice '{choice}'. Use 'ours', 'theirs', or 'both'."
+
+        conflicts = self.parse_buffer_conflicts()
+        if not conflicts:
+            return False, "No unresolved conflict markers found in active buffer."
+        if conflict_index < 0 or conflict_index >= len(conflicts):
+            return False, f"Conflict index {conflict_index + 1} out of range (1..{len(conflicts)})."
+
+        target = conflicts[conflict_index]
+        lines = self.working_buffer.split('\n')
+
+        if choice == "ours":
+            replacement = target.ours_lines
+        elif choice == "theirs":
+            replacement = target.theirs_lines
+        else:
+            replacement = target.ours_lines + target.theirs_lines
+
+        new_lines = lines[:target.start_line - 1] + replacement + lines[target.end_line:]
+        new_content = "\n".join(new_lines)
+        self.rollback_engine.execute_transaction(
+            OperationType.MERGE,
+            new_content,
+            f"Resolve conflict #{conflict_index + 1} ({choice})",
+        )
+        remaining = len(self.parse_buffer_conflicts())
+        return True, f"Resolved conflict #{conflict_index + 1} using '{choice}'. Remaining conflicts: {remaining}."
+
+    def complete_merge(self, message: Optional[str] = None) -> Tuple[bool, Optional[CommitRecord], str]:
+        """
+        Finalizes an active merge after all conflicts are resolved, validating syntax
+        and creating a 2-parent merge commit in CAS & Commit Graph.
+        """
+        if self._pending_merge is None:
+            return False, None, "No merge is currently in progress."
+
+        remaining = self.parse_buffer_conflicts()
+        if remaining:
+            return False, None, f"Cannot complete merge: {len(remaining)} unresolved conflict(s) remain in buffer."
+
+        # Enforce stack-based delimiter validation before completing merge commit
+        val = SyntaxValidator.validate(self.working_buffer)
+        if not val.is_valid:
+            return False, None, f"Syntax error in resolved merge buffer: {val.error_message}"
+
+        merge_msg = message or f"Merge branch '{self._pending_merge.source_branch}' into '{self.current_branch}'"
+        rec = self._create_merge_commit(self.working_buffer, merge_msg, self._pending_merge.theirs_commit_id)
+        src = self._pending_merge.source_branch
+        self._pending_merge = None
+        return True, rec, f"Merge completed! Created merge commit {rec.commit_id[:10]} ('{src}' -> '{self.current_branch}')."
+
+    def abort_merge(self) -> Tuple[bool, str]:
+        """Aborts an active conflicted merge and restores the pre-merge buffer."""
+        if self._pending_merge is None:
+            return False, "No merge in progress to abort."
+
+        src = self._pending_merge.source_branch
+        pre_buf = self._pending_merge.pre_merge_buffer
+        self._pending_merge = None
+        self.rollback_engine.set_buffer_direct(
+            content=pre_buf,
+            op_type=OperationType.MERGE,
+            description=f"Abort merge of '{src}'",
+        )
+        return True, f"Aborted merge of '{src}'. Working buffer restored to '{self.current_branch}' HEAD."
 
 
 # =============================================================================

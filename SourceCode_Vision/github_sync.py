@@ -493,3 +493,44 @@ class GitHubSyncClient:
                 "remote": True,
             })
         return commits
+
+    def merge_branches(
+        self,
+        owner: str,
+        repo: str,
+        base_branch: str,
+        head_branch: str,
+        commit_message: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Merges `head_branch` into `base_branch` directly on GitHub via POST /merges."""
+        o = urllib.parse.quote(owner)
+        r = urllib.parse.quote(repo)
+        payload = {
+            "base": base_branch,
+            "head": head_branch,
+            "commit_message": commit_message or f"Merge branch '{head_branch}' into '{base_branch}' via Vision",
+        }
+        try:
+            resp = self._request("POST", f"/repos/{o}/{r}/merges", body=payload)
+            if not resp:
+                return {"status": "up_to_date", "sha": None}
+            return {
+                "status": "merged",
+                "sha": resp.get("sha"),
+                "html_url": resp.get("html_url"),
+            }
+        except GitHubSyncError as exc:
+            if "409" in str(exc) or "conflict" in str(exc).lower():
+                return {"status": "conflict", "message": str(exc)}
+            raise
+
+    def get_compare_merge_base(
+        self, owner: str, repo: str, base_branch: str, head_branch: str
+    ) -> Optional[str]:
+        """Returns the common merge-base commit SHA between two branches on GitHub."""
+        o = urllib.parse.quote(owner)
+        r = urllib.parse.quote(repo)
+        spec = f"{urllib.parse.quote(base_branch, safe='')}...{urllib.parse.quote(head_branch, safe='')}"
+        data = self._request("GET", f"/repos/{o}/{r}/compare/{spec}")
+        mb = data.get("merge_base_commit") or {}
+        return mb.get("sha")
