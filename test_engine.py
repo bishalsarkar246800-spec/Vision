@@ -470,6 +470,113 @@ class TestGitHubSyncClient(unittest.TestCase):
             self.assertFalse(os.path.exists(cfg_file))
 
 
+class TestMergeAndConflictResolution(unittest.TestCase):
+    """Rigorous verification of DAG LCA merge-base and 3-way conflict resolution."""
+
+    def test_fast_forward_and_up_to_date_merge(self):
+        engine = VersionControlEngine()
+        engine.write_replace("v1 = 1")
+        engine.stage()
+        _, c1, _ = engine.commit("Root commit")
+
+        engine.create_branch("feat")
+        engine.checkout_branch("feat")
+        engine.write_replace("v1 = 1\nv2 = 2")
+        engine.stage()
+        _, c2, _ = engine.commit("Feat commit")
+
+        # Switch back to main -> fast-forward merge feat
+        engine.checkout_branch("main")
+        ok, res, msg = engine.merge("feat")
+        self.assertTrue(ok)
+        self.assertEqual(res.status, "fast_forward")
+        self.assertEqual(engine.head_commit_id, c2.commit_id)
+        self.assertEqual(engine.working_buffer, "v1 = 1\nv2 = 2")
+
+        # Merging again should report up_to_date
+        ok2, res2, _ = engine.merge("feat")
+        self.assertTrue(ok2)
+        self.assertEqual(res2.status, "up_to_date")
+
+    def test_clean_three_way_auto_merge_creates_two_parent_commit(self):
+        engine = VersionControlEngine()
+        base_code = "header = 'app'\nmid = 'core'\nfooter = 'end'"
+        engine.write_replace(base_code)
+        engine.stage()
+        _, c_base, _ = engine.commit("Common base")
+
+        # Diverge onto feat -> edit bottom line
+        engine.create_branch("feat")
+        engine.checkout_branch("feat")
+        engine.write_replace("header = 'app'\nmid = 'core'\nfooter = 'v2_end'")
+        engine.stage()
+        _, c_feat, _ = engine.commit("Update footer on feat")
+
+        # Switch back to main -> edit top line
+        engine.checkout_branch("main")
+        engine.write_replace("header = 'vision'\nmid = 'core'\nfooter = 'end'")
+        engine.stage()
+        _, c_main, _ = engine.commit("Update header on main")
+
+        # 3-way merge feat -> main should auto-merge cleanly!
+        ok, res, msg = engine.merge("feat")
+        self.assertTrue(ok)
+        self.assertEqual(res.status, "clean")
+        self.assertEqual(res.base_commit_id, c_base.commit_id)
+        self.assertEqual(engine.working_buffer, "header = 'vision'\nmid = 'core'\nfooter = 'v2_end'")
+        self.assertIsNotNone(res.commit_record)
+        self.assertEqual(res.commit_record.parent_id, c_main.commit_id)
+        self.assertEqual(res.commit_record.merge_parent_id, c_feat.commit_id)
+
+    def test_conflict_detection_resolution_and_abort(self):
+        engine = VersionControlEngine()
+        engine.write_replace("def calc():\n    x = 10\n    return x")
+        engine.stage()
+        engine.commit("Base calc")
+
+        engine.create_branch("feature-alpha")
+        engine.checkout_branch("feature-alpha")
+        engine.write_replace("def calc():\n    x = 999\n    return x")
+        engine.stage()
+        _, c_alpha, _ = engine.commit("Alpha sets 999")
+
+        engine.checkout_branch("main")
+        engine.write_replace("def calc():\n    x = 42\n    return x")
+        engine.stage()
+        _, c_main, _ = engine.commit("Main sets 42")
+
+        # Merging feature-alpha must trigger a 3-way conflict
+        ok, res, msg = engine.merge("feature-alpha")
+        self.assertFalse(ok)
+        self.assertEqual(res.status, "conflict")
+        self.assertEqual(len(res.conflicts), 1)
+        self.assertIn("<<<<<<< HEAD (main)", engine.working_buffer)
+        self.assertIn(">>>>>>> feature-alpha", engine.working_buffer)
+
+        # Completing while unresolved must fail
+        ok_early, _, _ = engine.complete_merge()
+        self.assertFalse(ok_early)
+
+        # Test abort restores main snapshot
+        ok_abort, _ = engine.abort_merge()
+        self.assertTrue(ok_abort)
+        self.assertEqual(engine.working_buffer, "def calc():\n    x = 42\n    return x")
+        self.assertIsNone(engine._pending_merge)
+
+        # Re-run merge and resolve using 'theirs'
+        ok, res, _ = engine.merge("feature-alpha")
+        self.assertEqual(res.status, "conflict")
+        ok_res, _ = engine.resolve_conflict(0, "theirs")
+        self.assertTrue(ok_res)
+        self.assertEqual(engine.working_buffer, "def calc():\n    x = 999\n    return x")
+
+        ok_fin, merge_rec, _ = engine.complete_merge("Merge alpha taking incoming")
+        self.assertTrue(ok_fin)
+        self.assertEqual(merge_rec.parent_id, c_main.commit_id)
+        self.assertEqual(merge_rec.merge_parent_id, c_alpha.commit_id)
+        self.assertIsNone(engine._pending_merge)
+
+
 if __name__ == "__main__":
     unittest.main()
 

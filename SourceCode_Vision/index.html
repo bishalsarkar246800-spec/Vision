@@ -438,7 +438,8 @@
     .header-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
     }
 
     .brand-icon {
@@ -453,18 +454,22 @@
       justify-content: center;
       font-weight: 900;
       font-size: 14px;
+      flex-shrink: 0;
     }
 
     .brand-title {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 900;
       letter-spacing: -0.3px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .header-right {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
     }
 
     .theme-group {
@@ -475,16 +480,18 @@
       border-radius: var(--radius-pill);
       padding: 2px;
       gap: 2px;
+      flex-shrink: 0;
     }
 
     .theme-btn {
       font-size: 11px;
       font-weight: 700;
-      padding: 3px 10px;
+      padding: 3px 9px;
       border-radius: var(--radius-pill);
       border: none;
       background: transparent;
       cursor: pointer;
+      white-space: nowrap;
       transition: all 0.15s ease;
     }
 
@@ -598,6 +605,8 @@
       line-height: 19px;
       user-select: none;
       padding-right: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
     }
 
     .code-textarea {
@@ -1331,6 +1340,204 @@
       background: var(--accent-green);
       color: #111827;
     }
+
+    /* ===== MERGE & 3-WAY CONFLICT RESOLVER ===== */
+    .branch-merge-btn {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-secondary);
+      border: 1.5px solid var(--border-color);
+      color: #111827;
+      cursor: pointer;
+      box-shadow: 1px 1px 0 #000;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: transform 0.1s;
+    }
+    .version-check-pill {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .demo-btn, .gh-header-pill, .branch-selector-group {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    @media (max-width: 1320px) {
+      .brand-subtitle { display: none; }
+      .demo-extra { display: none; }
+      .brand-title { font-size: 13.5px; }
+      .theme-btn { font-size: 9.5px; padding: 3px 6px; }
+      .demo-btn { font-size: 10.5px; padding: 4px 10px; }
+      .gh-header-pill { font-size: 10px; padding: 3px 8px; max-width: 145px; }
+      .branch-dropdown { font-size: 10.5px; max-width: 90px; }
+      .header-bar { padding: 0 10px; gap: 8px; }
+      .header-left { gap: 6px; }
+      .header-right { gap: 6px; }
+    }
+    .branch-merge-btn:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 #000;
+    }
+    .merge-conflict-strip {
+      display: none;
+      padding: 6px 10px;
+      background: #FEF08A;
+      color: #111827;
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-inner);
+      font-size: 11px;
+      font-weight: 800;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .merge-conflict-strip.show {
+      display: flex;
+    }
+    .merge-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      z-index: 1300;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .merge-modal-backdrop.open {
+      display: flex;
+    }
+    .merge-modal {
+      width: 100%;
+      max-width: 720px;
+      max-height: 86vh;
+      background: var(--bg-card);
+      border: 2.5px solid var(--border-color);
+      box-shadow: 6px 6px 0 #000;
+      border-radius: var(--radius-card);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .merge-modal-header {
+      padding: 10px 14px;
+      border-bottom: 2px solid var(--border-color);
+      background: var(--accent-secondary);
+      color: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 900;
+      font-size: 13px;
+    }
+    .merge-modal-body {
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+      min-height: 0;
+    }
+    .conflict-card {
+      border: 2px solid var(--border-color);
+      border-radius: var(--radius-inner);
+      background: var(--bg-canvas);
+      box-shadow: 3px 3px 0 #000;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .conflict-card-head {
+      padding: 6px 10px;
+      background: var(--accent-red);
+      color: #111827;
+      border-bottom: 1.5px solid var(--border-color);
+      font-size: 11px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .conflict-panes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 8px;
+    }
+    .conflict-pane {
+      border: 1.5px solid var(--border-color);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .conflict-pane-label {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 3px 8px;
+      color: #111827;
+      border-bottom: 1px solid var(--border-color);
+    }
+    .conflict-pane pre {
+      margin: 0;
+      padding: 6px 8px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+      line-height: 16px;
+      white-space: pre-wrap;
+      background: var(--bg-card);
+      color: var(--text-main);
+      max-height: 130px;
+      overflow-y: auto;
+    }
+    .conflict-base-strip {
+      padding: 4px 10px;
+      border-top: 1px dashed var(--border-color);
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+      color: var(--text-muted);
+      background: var(--bg-card);
+    }
+    .conflict-actions {
+      display: flex;
+      gap: 6px;
+      padding: 6px 8px;
+      border-top: 1.5px solid var(--border-color);
+      background: var(--bg-card);
+    }
+    .merge-tag-pill {
+      font-size: 9px;
+      font-weight: 900;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--accent-orange);
+      border: 1px solid #000;
+      color: #111827;
+    }
+    body[data-mode="dark"] .merge-modal {
+      background: #161B22;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .conflict-card {
+      background: #0D1117;
+      border-color: #30363D;
+    }
+    body[data-mode="dark"] .conflict-pane pre,
+    body[data-mode="dark"] .conflict-base-strip,
+    body[data-mode="dark"] .conflict-actions {
+      background: #161B22;
+      color: #E6EDF3;
+      border-color: #30363D;
+    }
   </style>
 </head>
 <body data-theme="yellow-purple">
@@ -1431,11 +1638,57 @@
     </div>
   </aside>
 
+  <!-- 3-WAY BRANCH MERGE & CONFLICT RESOLVER MODAL -->
+  <div id="mergeModalBackdrop" class="merge-modal-backdrop" onclick="if(event.target===this) closeMergeModal()">
+    <div class="merge-modal">
+      <div class="merge-modal-header">
+        <span id="mergeModalTitle">🔀 Git Merge &amp; 3-Way Conflict Resolution</span>
+        <button class="update-close-btn" onclick="closeMergeModal()" title="Close">✕</button>
+      </div>
+      <div class="merge-modal-body">
+        <!-- Branch Selection Mode (when no pending merge) -->
+        <div id="mergeStartPane" style="display: flex; flex-direction: column; gap: 10px;">
+          <div style="font-size: 11.5px; color: var(--text-muted); line-height: 1.5;">
+            Select a source branch to merge into your currently checked-out branch (<b id="mergeTargetBranchLabel" style="color: var(--text-main);">main</b>). Vision computes the Lowest Common Ancestor (Merge Base) in the commit DAG and performs a 3-way merge.
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span style="font-size: 11px; font-weight: 800;">Merge branch:</span>
+            <select id="mergeSourceSelect" class="gh-input" style="flex: 1; min-width: 180px;"></select>
+            <span style="font-size: 11px; font-weight: 800;">&rarr;</span>
+            <span id="mergeIntoPill" class="badge-pill" style="background: var(--accent-green);">main</span>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+            <button class="neo-btn btn-gray" style="padding: 7px 14px;" onclick="closeMergeModal()">Cancel</button>
+            <button class="neo-btn btn-purple" style="padding: 7px 14px;" onclick="executeBranchMerge()">🔀 Execute 3-Way Merge</button>
+          </div>
+        </div>
+
+        <!-- Active 3-Way Conflict Resolver Mode -->
+        <div id="conflictResolverPane" style="display: none; flex-direction: column; gap: 10px;">
+          <div id="conflictSummaryBar" style="padding: 8px 10px; border: 1.5px solid var(--border-color); border-radius: 8px; background: var(--accent-primary); color: #111827; font-size: 11px; font-weight: 800; display: flex; justify-content: space-between; align-items: center;">
+            <span id="conflictSummaryText">Merging feature &rarr; main</span>
+            <span id="conflictCountBadge" class="badge-pill" style="background: var(--accent-red);">1 Conflict</span>
+          </div>
+
+          <div id="conflictCardsList" style="display: flex; flex-direction: column; gap: 10px;"></div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 6px; border-top: 1.5px solid var(--border-color);">
+            <button class="neo-btn btn-red" style="padding: 7px 12px;" onclick="abortMergeAction()">✕ Abort Merge</button>
+            <div style="display: flex; gap: 6px; align-items: center; flex: 1; justify-content: flex-end;">
+              <input id="mergeCommitMsgInput" type="text" class="gh-input" style="max-width: 260px;" placeholder="Merge commit message (optional)">
+              <button id="completeMergeBtn" class="neo-btn btn-green" style="padding: 7px 14px;" onclick="completeMergeAction()">✔ Complete Merge Commit</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOP HEADER BAR -->
   <header class="header-bar">
     <div class="header-left">
       <div class="brand-icon">⬡</div>
-      <div class="brand-title">Vision :: Version Control</div>
+      <div class="brand-title">Vision<span class="brand-subtitle"> :: Version Control</span></div>
 
       <!-- GitHub Account / Repo Switcher Pill -->
       <button id="ghHeaderBtn" class="gh-header-pill" onclick="toggleGhSidebar()" title="Connect GitHub, Switch or Create Repositories">
@@ -1450,9 +1703,10 @@
           <option value="main">main</option>
         </select>
         <button class="branch-new-btn" onclick="handleNewBranch()" title="Create New Branch">+</button>
+        <button class="branch-merge-btn" onclick="openMergeModal()" title="3-Way Branch Merge & Conflict Resolver">🔀 Merge</button>
       </div>
 
-      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.3.1 ↻</button>
+      <button id="versionCheckBtn" class="version-check-pill" onclick="checkForUpdatesClient(true)" title="Click to Check for Updates">v1.4.0 ↻</button>
     </div>
     <div class="header-right">
       <div class="theme-group">
@@ -1490,7 +1744,7 @@
         </span>
       </button>
       <button class="demo-btn" onclick="triggerDemo()">
-        <span>▶</span> Run Demo / Walkthrough
+        <span>▶</span> Run Demo<span class="demo-extra"> / Walkthrough</span>
       </button>
     </div>
   </header>
@@ -1509,6 +1763,13 @@
           <span id="editorModeBadge" class="badge-pill" style="background: var(--accent-secondary);">Editor</span>
         </div>
         <div class="editor-body">
+          <div id="mergeConflictStrip" class="merge-conflict-strip">
+            <span id="mergeConflictStripText">⚠️ Merge Conflict in progress</span>
+            <div style="display: flex; gap: 5px;">
+              <button class="gh-mini-btn" style="background: var(--accent-green);" onclick="openMergeModal()">Resolve</button>
+              <button class="gh-mini-btn" style="background: var(--accent-red);" onclick="abortMergeAction()">Abort</button>
+            </div>
+          </div>
           <div id="statusBanner" class="status-banner">
             <span>✓</span> All (), {}, [] delimiters are balanced
           </div>
@@ -1740,22 +2001,77 @@
       lineNumbers.innerHTML = html;
     }
 
+    let editorSyncTimer = null;
+
+    function flushBufferSync() {
+      if (editorSyncTimer) {
+        clearTimeout(editorSyncTimer);
+        editorSyncTimer = null;
+      }
+      if (hasPywebview() && localEngine && codeEditor.value !== localEngine.buffer) {
+        return window.pywebview.api.update_buffer(codeEditor.value).then(st => {
+          localEngine = st;
+          return st;
+        });
+      }
+      return Promise.resolve(localEngine);
+    }
+
+    codeEditor.addEventListener('scroll', () => {
+      lineNumbers.scrollTop = codeEditor.scrollTop;
+    });
+
     codeEditor.addEventListener('input', () => {
       updateLineNumbers();
       validateDelimitersClient(codeEditor.value);
       if (hasPywebview()) {
-        window.pywebview.api.update_buffer(codeEditor.value).then(renderUI);
+        if (editorSyncTimer) clearTimeout(editorSyncTimer);
+        editorSyncTimer = setTimeout(() => {
+          editorSyncTimer = null;
+          window.pywebview.api.update_buffer(codeEditor.value).then(renderUI);
+        }, 180);
       } else {
         updateDiffMock();
       }
     });
 
-    // Delimiter validator (client-side fast preview)
+    // Delimiter validator (client-side fast preview; mirrors Python SyntaxValidator quotes/comments)
     function validateDelimitersClient(text) {
       const stack = [];
       const banner = document.getElementById('statusBanner');
+      let inSingle = false;
+      let inDouble = false;
+      let inComment = false;
+      let escaped = false;
+
       for (let i = 0; i < text.length; i++) {
         const c = text[i];
+        if (inComment) {
+          if (c === '\n') inComment = false;
+          continue;
+        }
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if ((inSingle || inDouble) && c === '\\') {
+          escaped = true;
+          continue;
+        }
+        if (!inDouble && c === "'" && !inComment) {
+          inSingle = !inSingle;
+          continue;
+        }
+        if (!inSingle && c === '"' && !inComment) {
+          inDouble = !inDouble;
+          continue;
+        }
+        if (!inSingle && !inDouble && c === '#') {
+          inComment = true;
+          continue;
+        }
+        if (inSingle || inDouble) continue;
+
         if (c === '(' || c === '[' || c === '{') stack.push(c);
         else if (c === ')' || c === ']' || c === '}') {
           if (stack.length === 0) {
@@ -1826,6 +2142,9 @@
       // GitHub Workspace State
       renderGitHubWorkspace(state);
 
+      // Pending Merge / Conflict Resolver Sync
+      renderMergeUI(state);
+
       // Commit List (DSA Local vs GitHub Remote tab)
       const commitTabsWrap = document.getElementById('commitTabsWrap');
       if (commitTabsWrap) {
@@ -1861,9 +2180,10 @@
             <div class="commit-left">
               <span class="commit-hash-pill">${escapeHtml(c.id.substring(0, 8))}</span>
               <div class="commit-details">
-                <div style="display: flex; align-items: center; gap: 6px;">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   <span class="commit-msg">${escapeHtml(c.message)}</span>
                   <span class="commit-branch-tag">${escapeHtml(c.branch || 'main')}</span>
+                  ${c.mergeParent ? `<span class="merge-tag-pill">🔀 MERGE +${escapeHtml(c.mergeParent)}</span>` : ''}
                 </div>
                 <span class="commit-meta">${escapeHtml(c.author)} • ${c.size}B ${c.is_dedup ? '• <b style="color:#16A34A;">DEDUP</b>' : ''}</span>
               </div>
@@ -2026,7 +2346,7 @@
         return;
       }
       if (hasPywebview()) {
-        window.pywebview.api.stage().then(res => {
+        flushBufferSync().then(() => window.pywebview.api.stage()).then(res => {
           renderUI(res.state);
           logTerminal(res.message, res.ok ? 'green' : 'yellow');
         });
@@ -2537,6 +2857,153 @@
       window.pywebview.api.gh_set_auto_push(enabled).then(res => {
         renderUI(res.state);
         logTerminal(res.message, 'cyan');
+      });
+    }
+
+    // =========================================================================
+    // GIT MERGE & 3-WAY CONFLICT RESOLVER
+    // =========================================================================
+    function renderMergeUI(state) {
+      const strip = document.getElementById('mergeConflictStrip');
+      const stripText = document.getElementById('mergeConflictStripText');
+      const startPane = document.getElementById('mergeStartPane');
+      const resolverPane = document.getElementById('conflictResolverPane');
+      const cardsList = document.getElementById('conflictCardsList');
+      const pending = state && state.pendingMerge;
+
+      if (pending) {
+        const count = (pending.conflicts || []).length;
+        if (strip) {
+          strip.classList.add('show');
+          stripText.textContent = count > 0
+            ? `⚠️ Merge Conflict (${pending.sourceBranch} → ${pending.targetBranch}): ${count} unresolved`
+            : `✅ All conflicts resolved (${pending.sourceBranch} → ${pending.targetBranch}) — Ready to Complete Merge!`;
+        }
+        if (startPane) startPane.style.display = 'none';
+        if (resolverPane) resolverPane.style.display = 'flex';
+
+        const sumText = document.getElementById('conflictSummaryText');
+        const cntBadge = document.getElementById('conflictCountBadge');
+        const completeBtn = document.getElementById('completeMergeBtn');
+        if (sumText) {
+          sumText.textContent = `Merging '${pending.sourceBranch}' → '${pending.targetBranch}' (Base: ${pending.baseCommit})`;
+        }
+        if (cntBadge) {
+          cntBadge.textContent = count > 0 ? `${count} Conflict${count > 1 ? 's' : ''}` : '0 Left ✓';
+          cntBadge.style.background = count > 0 ? 'var(--accent-red)' : 'var(--accent-green)';
+        }
+        if (completeBtn) {
+          completeBtn.disabled = count > 0;
+          completeBtn.style.opacity = count > 0 ? '0.55' : '1';
+        }
+        if (cardsList) {
+          if (count === 0) {
+            cardsList.innerHTML = `<div style="padding: 14px; text-align: center; font-size: 11.5px; font-weight: 700; border: 1.5px dashed var(--border-color); border-radius: 8px; color: #16A34A;">✅ All 3-way conflicts resolved cleanly! Click <b>Complete Merge Commit</b> below to finalize.</div>`;
+          } else {
+            cardsList.innerHTML = pending.conflicts.map((c, idx) => `
+              <div class="conflict-card">
+                <div class="conflict-card-head">
+                  <span>Conflict #${idx + 1} (Lines ${c.startLine}–${c.endLine})</span>
+                  <span>${escapeHtml(c.oursLabel)} ⟷ ${escapeHtml(c.theirsLabel)}</span>
+                </div>
+                <div class="conflict-panes">
+                  <div class="conflict-pane">
+                    <div class="conflict-pane-label" style="background: var(--accent-green);">Current (${escapeHtml(c.oursLabel)})</div>
+                    <pre>${escapeHtml(c.oursText || '(empty)')}</pre>
+                  </div>
+                  <div class="conflict-pane">
+                    <div class="conflict-pane-label" style="background: var(--accent-blue);">Incoming (${escapeHtml(c.theirsLabel)})</div>
+                    <pre>${escapeHtml(c.theirsText || '(empty)')}</pre>
+                  </div>
+                </div>
+                ${c.baseText ? `<div class="conflict-base-strip"><b>Common Base:</b> ${escapeHtml(c.baseText)}</div>` : ''}
+                <div class="conflict-actions">
+                  <button class="neo-btn btn-green" style="flex: 1;" onclick="resolveConflictAction(${idx}, 'ours')">✓ Accept Current</button>
+                  <button class="neo-btn btn-blue" style="flex: 1;" onclick="resolveConflictAction(${idx}, 'theirs')">✓ Accept Incoming</button>
+                  <button class="neo-btn btn-purple" style="flex: 1;" onclick="resolveConflictAction(${idx}, 'both')">⇄ Accept Both</button>
+                </div>
+              </div>
+            `).join('');
+          }
+        }
+      } else {
+        if (strip) strip.classList.remove('show');
+        if (startPane) startPane.style.display = 'flex';
+        if (resolverPane) resolverPane.style.display = 'none';
+      }
+    }
+
+    function openMergeModal() {
+      const state = localEngine || {};
+      const current = state.branch || 'main';
+      document.getElementById('mergeTargetBranchLabel').textContent = current;
+      document.getElementById('mergeIntoPill').textContent = current;
+
+      const selectEl = document.getElementById('mergeSourceSelect');
+      const others = (state.branches || []).filter(b => b.name !== current);
+      if (others.length === 0) {
+        selectEl.innerHTML = `<option value="">(Create another branch first using +)</option>`;
+      } else {
+        selectEl.innerHTML = others.map(b => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`).join('');
+      }
+      renderMergeUI(state);
+      document.getElementById('mergeModalBackdrop').classList.add('open');
+    }
+
+    function closeMergeModal() {
+      document.getElementById('mergeModalBackdrop').classList.remove('open');
+    }
+
+    function executeBranchMerge() {
+      const src = document.getElementById('mergeSourceSelect').value;
+      if (!src) {
+        logTerminal('⚠️ Create another branch first before merging.', 'yellow');
+        return;
+      }
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      window.pywebview.api.merge_branch(src).then(res => {
+        renderUI(res.state);
+        if (res.status === 'conflict') {
+          logTerminal(res.message, 'yellow');
+          document.getElementById('mergeModalBackdrop').classList.add('open');
+        } else {
+          logTerminal(res.message, res.ok ? 'green' : 'yellow');
+          if (res.ok) closeMergeModal();
+        }
+      });
+    }
+
+    function resolveConflictAction(index, choice) {
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      window.pywebview.api.resolve_conflict(index, choice).then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'green' : 'yellow');
+      });
+    }
+
+    function completeMergeAction() {
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      const msg = (document.getElementById('mergeCommitMsgInput').value || '').trim();
+      window.pywebview.api.complete_merge(msg).then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, res.ok ? 'magenta' : 'yellow');
+        if (res.ok) {
+          document.getElementById('mergeCommitMsgInput').value = '';
+          closeMergeModal();
+        }
+      });
+    }
+
+    function abortMergeAction() {
+      if (!hasPywebview()) return;
+      codeEditor.blur();
+      window.pywebview.api.abort_merge().then(res => {
+        renderUI(res.state);
+        logTerminal(res.message, 'yellow');
+        closeMergeModal();
       });
     }
 
