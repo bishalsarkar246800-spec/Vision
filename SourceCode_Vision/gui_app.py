@@ -27,7 +27,7 @@ try:
 except ImportError:
     certifi = None
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "bishalsarkar246800-spec/Vision"
 
 
