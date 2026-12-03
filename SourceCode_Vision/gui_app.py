@@ -715,7 +715,7 @@ class VisionBridge:
             req = urllib.request.Request(
                 url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
             )
-            with urllib.request.urlopen(req, timeout=3.5, context=_get_ssl_context()) as resp:
+            with urllib.request.urlopen(req, timeout=8.0, context=_get_ssl_context()) as resp:
                 return 200 <= resp.status < 400
         except Exception:
             return False
@@ -751,7 +751,7 @@ class VisionBridge:
         req = urllib.request.Request(
             web_latest_url, method="HEAD", headers={"User-Agent": "Vision-Desktop-App"}
         )
-        with urllib.request.urlopen(req, timeout=5.0, context=_get_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=10.0, context=_get_ssl_context()) as resp:
             final_url = resp.geturl()
         m = re.search(r"/releases/tag/v?([^/?#]+)", final_url)
         if not m:
@@ -765,9 +765,15 @@ class VisionBridge:
         dmg_candidate = f"{base_dl}/Vision-macOS-Installer.dmg"
         win_candidate = f"{base_dl}/Vision-Windows-x64.zip"
 
-        mac_zip_url = mac_zip_candidate if self._probe_url_exists(mac_zip_candidate) else None
-        dmg_url = dmg_candidate if self._probe_url_exists(dmg_candidate) else None
-        win_url = win_candidate if self._probe_url_exists(win_candidate) else None
+        # Probe only platform-relevant asset to avoid extra slow SSL handshakes
+        if sys.platform == 'darwin':
+            mac_zip_url = mac_zip_candidate if self._probe_url_exists(mac_zip_candidate) else None
+            dmg_url = dmg_candidate if (not mac_zip_url and self._probe_url_exists(dmg_candidate)) else None
+            win_url = None
+        else:
+            mac_zip_url = None
+            dmg_url = None
+            win_url = win_candidate if self._probe_url_exists(win_candidate) else None
 
         return self._build_update_payload(
             tag=tag,
@@ -789,11 +795,14 @@ class VisionBridge:
         api_error = None
         try:
             url = override_url or f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-            req = urllib.request.Request(url, headers={
+            headers = {
                 "User-Agent": "Vision-Desktop-App",
                 "Accept": "application/vnd.github.v3+json"
-            })
-            with urllib.request.urlopen(req, timeout=4.5, context=_get_ssl_context()) as resp:
+            }
+            if self.gh.token and not override_url:
+                headers["Authorization"] = f"Bearer {self.gh.token}"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=10.0, context=_get_ssl_context()) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode('utf-8'))
                     tag = data.get("tag_name", "").lstrip("vV")
