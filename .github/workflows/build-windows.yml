@@ -47,7 +47,7 @@ jobs:
       - name: Release to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.1' }}
           files: SourceCode_Vision/dist/Vision-Windows-x64.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
