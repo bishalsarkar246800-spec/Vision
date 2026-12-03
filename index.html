@@ -438,7 +438,8 @@
     .header-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
     }
 
     .brand-icon {
@@ -453,18 +454,22 @@
       justify-content: center;
       font-weight: 900;
       font-size: 14px;
+      flex-shrink: 0;
     }
 
     .brand-title {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 900;
       letter-spacing: -0.3px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .header-right {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
     }
 
     .theme-group {
@@ -475,16 +480,18 @@
       border-radius: var(--radius-pill);
       padding: 2px;
       gap: 2px;
+      flex-shrink: 0;
     }
 
     .theme-btn {
       font-size: 11px;
       font-weight: 700;
-      padding: 3px 10px;
+      padding: 3px 9px;
       border-radius: var(--radius-pill);
       border: none;
       background: transparent;
       cursor: pointer;
+      white-space: nowrap;
       transition: all 0.15s ease;
     }
 
@@ -598,6 +605,8 @@
       line-height: 19px;
       user-select: none;
       padding-right: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
     }
 
     .code-textarea {
@@ -1346,7 +1355,29 @@
       display: inline-flex;
       align-items: center;
       gap: 3px;
+      white-space: nowrap;
+      flex-shrink: 0;
       transition: transform 0.1s;
+    }
+    .version-check-pill {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .demo-btn, .gh-header-pill, .branch-selector-group {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    @media (max-width: 1320px) {
+      .brand-subtitle { display: none; }
+      .demo-extra { display: none; }
+      .brand-title { font-size: 13.5px; }
+      .theme-btn { font-size: 9.5px; padding: 3px 6px; }
+      .demo-btn { font-size: 10.5px; padding: 4px 10px; }
+      .gh-header-pill { font-size: 10px; padding: 3px 8px; max-width: 145px; }
+      .branch-dropdown { font-size: 10.5px; max-width: 90px; }
+      .header-bar { padding: 0 10px; gap: 8px; }
+      .header-left { gap: 6px; }
+      .header-right { gap: 6px; }
     }
     .branch-merge-btn:active {
       transform: translate(1px, 1px);
@@ -1657,7 +1688,7 @@
   <header class="header-bar">
     <div class="header-left">
       <div class="brand-icon">⬡</div>
-      <div class="brand-title">Vision :: Version Control</div>
+      <div class="brand-title">Vision<span class="brand-subtitle"> :: Version Control</span></div>
 
       <!-- GitHub Account / Repo Switcher Pill -->
       <button id="ghHeaderBtn" class="gh-header-pill" onclick="toggleGhSidebar()" title="Connect GitHub, Switch or Create Repositories">
@@ -1713,7 +1744,7 @@
         </span>
       </button>
       <button class="demo-btn" onclick="triggerDemo()">
-        <span>▶</span> Run Demo / Walkthrough
+        <span>▶</span> Run Demo<span class="demo-extra"> / Walkthrough</span>
       </button>
     </div>
   </header>
@@ -1970,22 +2001,77 @@
       lineNumbers.innerHTML = html;
     }
 
+    let editorSyncTimer = null;
+
+    function flushBufferSync() {
+      if (editorSyncTimer) {
+        clearTimeout(editorSyncTimer);
+        editorSyncTimer = null;
+      }
+      if (hasPywebview() && localEngine && codeEditor.value !== localEngine.buffer) {
+        return window.pywebview.api.update_buffer(codeEditor.value).then(st => {
+          localEngine = st;
+          return st;
+        });
+      }
+      return Promise.resolve(localEngine);
+    }
+
+    codeEditor.addEventListener('scroll', () => {
+      lineNumbers.scrollTop = codeEditor.scrollTop;
+    });
+
     codeEditor.addEventListener('input', () => {
       updateLineNumbers();
       validateDelimitersClient(codeEditor.value);
       if (hasPywebview()) {
-        window.pywebview.api.update_buffer(codeEditor.value).then(renderUI);
+        if (editorSyncTimer) clearTimeout(editorSyncTimer);
+        editorSyncTimer = setTimeout(() => {
+          editorSyncTimer = null;
+          window.pywebview.api.update_buffer(codeEditor.value).then(renderUI);
+        }, 180);
       } else {
         updateDiffMock();
       }
     });
 
-    // Delimiter validator (client-side fast preview)
+    // Delimiter validator (client-side fast preview; mirrors Python SyntaxValidator quotes/comments)
     function validateDelimitersClient(text) {
       const stack = [];
       const banner = document.getElementById('statusBanner');
+      let inSingle = false;
+      let inDouble = false;
+      let inComment = false;
+      let escaped = false;
+
       for (let i = 0; i < text.length; i++) {
         const c = text[i];
+        if (inComment) {
+          if (c === '\n') inComment = false;
+          continue;
+        }
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if ((inSingle || inDouble) && c === '\\') {
+          escaped = true;
+          continue;
+        }
+        if (!inDouble && c === "'" && !inComment) {
+          inSingle = !inSingle;
+          continue;
+        }
+        if (!inSingle && c === '"' && !inComment) {
+          inDouble = !inDouble;
+          continue;
+        }
+        if (!inSingle && !inDouble && c === '#') {
+          inComment = true;
+          continue;
+        }
+        if (inSingle || inDouble) continue;
+
         if (c === '(' || c === '[' || c === '{') stack.push(c);
         else if (c === ')' || c === ']' || c === '}') {
           if (stack.length === 0) {
@@ -2260,7 +2346,7 @@
         return;
       }
       if (hasPywebview()) {
-        window.pywebview.api.stage().then(res => {
+        flushBufferSync().then(() => window.pywebview.api.stage()).then(res => {
           renderUI(res.state);
           logTerminal(res.message, res.ok ? 'green' : 'yellow');
         });

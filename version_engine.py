@@ -781,6 +781,8 @@ class VersionControlEngine:
         Switches the active branch pointer to `branch_name`.
         Restores the working buffer to that branch's HEAD commit snapshot.
         """
+        if self._pending_merge is not None:
+            return False, f"Cannot switch branch while merging '{self._pending_merge.source_branch}'. Resolve or abort merge first."
         branch_name = branch_name.strip()
         if not self._branch_table.contains(branch_name):
             return False, f"Branch '{branch_name}' does not exist."
@@ -809,6 +811,8 @@ class VersionControlEngine:
         Deletes a branch pointer. Cannot delete current active branch.
         """
         branch_name = branch_name.strip()
+        if self._pending_merge is not None and branch_name == self._pending_merge.source_branch:
+            return False, f"Cannot delete '{branch_name}' while merging it."
         if branch_name == self.current_branch:
             return False, f"Cannot delete the currently checked out branch '{branch_name}'. Switch to another branch first."
         if not self._branch_table.contains(branch_name):
@@ -866,6 +870,9 @@ class VersionControlEngine:
             ok, msg = self.checkout_branch(commit_id_query)
             target_commit = self.get_commit_by_id(self._head_commit_id) if self._head_commit_id else None
             return ok, target_commit, msg
+
+        if self._pending_merge is not None:
+            return False, None, f"Cannot checkout while merging '{self._pending_merge.source_branch}'. Complete or abort merge first."
 
         target_commit = self.get_commit_by_id(commit_id_query)
         if target_commit is None:
